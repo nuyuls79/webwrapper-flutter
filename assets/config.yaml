@@ -39,8 +39,8 @@ webview:
   enable_dom_storage: true
   enable_zoom: false
   user_agent: null
-  clear_cache_on_start: false
-  clear_cookies_on_start: false
+  clear_cache_on_start: true
+  clear_cookies_on_start: true
   allow_media_playback: true
   allow_inline_media_playback: true
 
