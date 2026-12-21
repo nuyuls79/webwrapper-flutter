@@ -13,7 +13,6 @@ import '../services/url_interceptor_service.dart';
 class WebViewScreen extends StatefulWidget {
   final AppConfig config;
   const WebViewScreen({super.key, required this.config});
-
   @override
   State<WebViewScreen> createState() => _WebViewScreenState();
 }
@@ -34,11 +33,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
 
   int _fitMode = 0;
   static const List<String> _fitLabels = ['Fit', 'Penuh', 'Stretch'];
-  static const List<IconData> _fitIcons = [
-    Icons.fit_screen,
-    Icons.fullscreen,
-    Icons.aspect_ratio,
-  ];
+  static const List<IconData> _fitIcons = [Icons.fit_screen, Icons.fullscreen, Icons.aspect_ratio];
 
   @override
   void initState() {
@@ -50,29 +45,16 @@ class _WebViewScreenState extends State<WebViewScreen> {
   void _initServices() {
     _connectivity = ConnectivityService();
     _cache = CacheService();
-    _interceptor = URLInterceptorService(
-      nativeUrlPrefixes: widget.config.nativeUrlHandlers,
-    );
+    _interceptor = URLInterceptorService(nativeUrlPrefixes: widget.config.nativeUrlHandlers);
     _connectivity.initialize();
     _connectivity.connectionStatus.listen((connected) {
       if (!mounted) return;
-      if (_prevConn == null) {
-        _prevConn = connected;
-        return;
-      }
+      if (_prevConn == null) { _prevConn = connected; return; }
       if (_prevConn != connected) {
         if (!connected) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('Sei offline'),
-            duration: Duration(seconds: 3),
-            behavior: SnackBarBehavior.floating,
-          ));
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Sei offline'), duration: Duration(seconds: 3), behavior: SnackBarBehavior.floating));
         } else {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('Connessione ripristinata'),
-            duration: Duration(seconds: 2),
-            behavior: SnackBarBehavior.floating,
-          ));
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Connessione ripristinata'), duration: Duration(seconds: 2), behavior: SnackBarBehavior.floating));
           _controller.reload();
         }
         _prevConn = connected;
@@ -91,11 +73,8 @@ class _WebViewScreenState extends State<WebViewScreen> {
         : _fitMode == 1
             ? 'video{object-fit:cover!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;}iframe{width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;object-fit:cover!important;}.player,.video-player,.jwplayer,.video-js,#player,#video-player{width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;}'
             : 'video{object-fit:fill!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;}iframe{width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;object-fit:fill!important;}.player,.video-player,.jwplayer,.video-js,#player,#video-player{width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;}';
-    final js =
-        '(function(){var id="webwrap-fit-style";var old=document.getElementById(id);if(old)old.remove();var s=document.createElement("style");s.id=id;s.innerHTML=${jsonEncode(css)};document.head.appendChild(s);})();';
-    try {
-      await _controller.runJavaScript(js);
-    } catch (_) {}
+    final js = '(function(){var id="webwrap-fit-style";var old=document.getElementById(id);if(old)old.remove();var s=document.createElement("style");s.id=id;s.innerHTML=${jsonEncode(css)};document.head.appendChild(s);})();';
+    try { await _controller.runJavaScript(js); } catch (_) {}
   }
 
   Future<void> _injectAll() async {
@@ -103,72 +82,49 @@ class _WebViewScreenState extends State<WebViewScreen> {
 (function() {
   if (!window.__adBlockActive) {
     window.__adBlockActive = true;
-
-    // Popup palsu agar timer iklan situs tetap lanjut ke video
-    window.open = function(url) {
+    window.open = function() {
       return {
-        closed: false,
-        focus: function() {},
-        blur: function() {},
-        close: function() { this.closed = true; },
-        location: { href: '', replace: function() {}, assign: function() {} },
-        document: { open: function() {}, write: function() {}, close: function() {} }
+        closed: false, focus: function(){}, blur: function(){},
+        close: function(){ this.closed = true; },
+        location: { href: '', replace: function(){}, assign: function(){} },
+        document: { open: function(){}, write: function(){}, close: function(){} }
       };
     };
-    window.alert = function() {};
-    window.confirm = function() { return false; };
-
-    // JANGAN blokir klik sembarang link yang dibutuhkan player.
+    window.alert = function(){};
+    window.confirm = function(){ return false; };
     setInterval(function() {
-      var sels = [
-        'iframe[src*="doubleclick"]',
-        'iframe[src*="exoclick"]',
-        'iframe[src*="popunder"]',
-        'ins.adsbygoogle',
-        'div[id*="google_ads"]'
-      ];
-      sels.forEach(function(s) {
-        try { document.querySelectorAll(s).forEach(function(el) { el.remove(); }); } catch(e) {}
-      });
-      // Pastikan iframe player mengizinkan autoplay
+      var sels = ['iframe[src*="doubleclick"]','iframe[src*="exoclick"]','iframe[src*="popunder"]','ins.adsbygoogle','div[id*="google_ads"]'];
+      sels.forEach(function(s){ try{ document.querySelectorAll(s).forEach(function(el){ el.remove(); }); }catch(e){} });
       try {
-        document.querySelectorAll('iframe').forEach(function(f) {
+        document.querySelectorAll('iframe').forEach(function(f){
           var allow = f.getAttribute('allow') || '';
           if (allow.indexOf('autoplay') === -1) {
             f.setAttribute('allow', (allow + '; autoplay; encrypted-media; fullscreen; picture-in-picture').trim());
           }
         });
-      } catch(e) {}
+      } catch(e){}
     }, 1000);
   }
 
   function getFocusable() {
     var sel = 'a[href],button,video,[tabindex],[role="button"],[onclick],.btn';
-    return Array.prototype.slice.call(document.querySelectorAll(sel)).filter(function(el) {
-      // Jangan pilih progress bar/range agar OK tidak memunculkan preview 41:46
+    return Array.prototype.slice.call(document.querySelectorAll(sel)).filter(function(el){
       if (el.tagName === 'INPUT') return false;
       var r = el.getBoundingClientRect();
       var s = window.getComputedStyle(el);
-      return r.width > 10 && r.height > 10 &&
-             s.display != 'none' &&
-             s.visibility != 'hidden' &&
-             s.opacity != '0';
-    }).sort(function(a, b) {
+      return r.width > 10 && r.height > 10 && s.display != 'none' && s.visibility != 'hidden' && s.opacity != '0';
+    }).sort(function(a, b){
       var re = /play|putar|tonton|resume|lanjut/i;
-      var aText = (a.innerText || '') + ' ' + (a.getAttribute('aria-label') || '') + ' ' + (a.title || '') + ' ' + (a.className || '');
-      var bText = (b.innerText || '') + ' ' + (b.getAttribute('aria-label') || '') + ' ' + (b.title || '') + ' ' + (b.className || '');
-      return (re.test(bText) ? 1 : 0) - (re.test(aText) ? 1 : 0);
+      var aT = (a.innerText||'')+' '+(a.getAttribute('aria-label')||'')+' '+(a.title||'')+' '+(a.className||'');
+      var bT = (b.innerText||'')+' '+(b.getAttribute('aria-label')||'')+' '+(b.title||'')+' '+(b.className||'');
+      return (re.test(bT)?1:0) - (re.test(aT)?1:0);
     });
   }
 
   function forcePlay() {
     var videos = Array.prototype.slice.call(document.querySelectorAll('video'));
-    var video = videos.find(function(v) {
-      return v.offsetWidth > 50 || v.readyState > 0 || v.currentSrc;
-    }) || videos[0];
-
+    var video = videos.find(function(v){ return v.offsetWidth > 50 || v.readyState > 0 || v.currentSrc; }) || videos[0];
     if (video) {
-      // Tampilkan video di lapisan paling depan
       video.style.setProperty('z-index', '2147483647', 'important');
       video.style.setProperty('position', 'relative', 'important');
       video.style.setProperty('opacity', '1', 'important');
@@ -178,42 +134,25 @@ class _WebViewScreenState extends State<WebViewScreen> {
       video.setAttribute('webkit-playsinline', 'true');
       video.setAttribute('preload', 'auto');
       video.controls = true;
-
-      // Coba play; jika ditolak, mute dulu lalu unmute
       var p = video.play();
       if (p && p.catch) {
-        p.catch(function() {
+        p.catch(function(){
           video.muted = true;
           var p2 = video.play();
-          if (p2 && p2.then) {
-            p2.then(function() {
-              setTimeout(function() { video.muted = false; }, 300);
-            }).catch(function() {});
-          }
+          if (p2 && p2.then) p2.then(function(){ setTimeout(function(){ video.muted = false; }, 300); }).catch(function(){});
         });
       }
-
-      // Hilangkan poster/overlay penutup saat video sudah jalan
-      setTimeout(function() {
+      setTimeout(function(){
         if (!video.paused) {
-          document.querySelectorAll('.vds-poster,.vds-play-button,.poster,.player-overlay').forEach(function(el) {
-            el.style.pointerEvents = 'none';
-            el.style.opacity = '0';
-            el.style.visibility = 'hidden';
+          document.querySelectorAll('.vds-poster,.vds-play-button,.poster,.player-overlay').forEach(function(el){
+            el.style.pointerEvents = 'none'; el.style.opacity = '0'; el.style.visibility = 'hidden';
           });
         }
       }, 600);
       return true;
     }
-
-    // Jika tidak ada elemen video langsung, klik tombol Play khusus
-    var playBtn = document.querySelector(
-      'button.vds-play-button,button[aria-label*="Play" i],[data-testid="play-button"],.play-button,.vjs-big-play-button,.jw-display-icon-display,button[title*="Play" i]'
-    );
-    if (playBtn) {
-      playBtn.click();
-      return true;
-    }
+    var playBtn = document.querySelector('button.vds-play-button,button[aria-label*="Play" i],[data-testid="play-button"],.play-button,.vjs-big-play-button,.jw-display-icon-display,button[title*="Play" i]');
+    if (playBtn) { playBtn.click(); return true; }
     return false;
   }
 
@@ -227,37 +166,24 @@ class _WebViewScreenState extends State<WebViewScreen> {
       return;
     }
     var cur = document.activeElement;
-    if (!cur || list.indexOf(cur) == -1) {
-      list[0].focus();
-      list[0].scrollIntoView({block:'center',behavior:'smooth'});
-      return;
-    }
+    if (!cur || list.indexOf(cur) == -1) { list[0].focus(); list[0].scrollIntoView({block:'center',behavior:'smooth'}); return; }
     var cr = cur.getBoundingClientRect();
     var cx = cr.left + cr.width / 2;
     var cy = cr.top + cr.height / 2;
-    var best = null;
-    var bestScore = 1e9;
-    list.forEach(function(el) {
+    var best = null, bestScore = 1e9;
+    list.forEach(function(el){
       if (el == cur) return;
       var r = el.getBoundingClientRect();
-      var x = r.left + r.width / 2;
-      var y = r.top + r.height / 2;
-      var dx = x - cx;
-      var dy = y - cy;
-      var ok = false;
+      var x = r.left + r.width / 2, y = r.top + r.height / 2;
+      var dx = x - cx, dy = y - cy, ok = false;
       if (dir == 'down' && dy > 10 && Math.abs(dx) < Math.abs(dy) * 2.5) ok = true;
       if (dir == 'up' && dy < -10 && Math.abs(dx) < Math.abs(dy) * 2.5) ok = true;
       if (dir == 'right' && dx > 10 && Math.abs(dy) < Math.abs(dx) * 2.5) ok = true;
       if (dir == 'left' && dx < -10 && Math.abs(dy) < Math.abs(dx) * 2.5) ok = true;
-      if (ok) {
-        var d = Math.sqrt(dx*dx + dy*dy);
-        if (d < bestScore) { bestScore = d; best = el; }
-      }
+      if (ok) { var d = Math.sqrt(dx*dx + dy*dy); if (d < bestScore) { bestScore = d; best = el; } }
     });
-    if (best) {
-      best.focus();
-      best.scrollIntoView({block:'center',inline:'center',behavior:'smooth'});
-    } else {
+    if (best) { best.focus(); best.scrollIntoView({block:'center',inline:'center',behavior:'smooth'}); }
+    else {
       if (dir == 'up') window.scrollBy({top:-200,behavior:'smooth'});
       if (dir == 'down') window.scrollBy({top:200,behavior:'smooth'});
       if (dir == 'left') window.scrollBy({left:-200,behavior:'smooth'});
@@ -268,11 +194,8 @@ class _WebViewScreenState extends State<WebViewScreen> {
   function select() {
     if (forcePlay()) return;
     var el = document.activeElement;
-    if (!el || el == document.body) {
-      var list = getFocusable();
-      if (list.length) el = list[0];
-    }
-    if (el) { try { el.click(); } catch(e) {} }
+    if (!el || el == document.body) { var list = getFocusable(); if (list.length) el = list[0]; }
+    if (el) { try { el.click(); } catch(e){} }
   }
 
   function getActiveCenter() {
@@ -283,94 +206,40 @@ class _WebViewScreenState extends State<WebViewScreen> {
     return {x: r.left + r.width / 2, y: r.top + r.height / 2};
   }
 
-  window.__tvNav = {
-    move: move,
-    select: select,
-    forcePlay: forcePlay,
-    getFocusable: getFocusable,
-    getActiveCenter: getActiveCenter
-  };
+  window.__tvNav = { move: move, select: select, forcePlay: forcePlay, getFocusable: getFocusable, getActiveCenter: getActiveCenter };
 })();
 ''';
-    try {
-      await _controller.runJavaScript(js);
-      await _applyFit();
-    } catch (e) {
-      debugPrint('Inject error: $e');
-    }
+    try { await _controller.runJavaScript(js); await _applyFit(); } catch (e) { debugPrint('Inject: $e'); }
   }
 
   Future<void> _trustedTap() async {
-    // Pertama coba paksa video tampil/putar
+    try { await _controller.runJavaScript('(function(){if(window.__tvNav&&window.__tvNav.forcePlay){window.__tvNav.forcePlay();return true;}return false;})();'); } catch (_) {}
     try {
-      await _controller.runJavaScript(
-          '(function(){if(window.__tvNav&&window.__tvNav.forcePlay){window.__tvNav.forcePlay();return true;}return false;})();');
-    } catch (_) {}
-
-    try {
-      final raw = await _controller.runJavaScriptReturningResult(
-        'JSON.stringify(window.__tvNav && window.__tvNav.getActiveCenter ? window.__tvNav.getActiveCenter() : null)',
-      );
+      final raw = await _controller.runJavaScriptReturningResult('JSON.stringify(window.__tvNav&&window.__tvNav.getActiveCenter?window.__tvNav.getActiveCenter():null)');
       var str = raw.toString().trim();
-      if (str.startsWith('"') && str.endsWith('"')) {
-        try {
-          str = jsonDecode(str) as String;
-        } catch (_) {}
-      }
+      if (str.startsWith('"') && str.endsWith('"')) { try { str = jsonDecode(str) as String; } catch (_) {} }
       if (str.isNotEmpty && str != 'null' && str != '""') {
         final map = jsonDecode(str) as Map<String, dynamic>;
         final dpr = MediaQuery.of(context).devicePixelRatio;
         final size = MediaQuery.of(context).size;
-        final x = ((map['x'] as num).toDouble() * dpr)
-            .clamp(0.0, size.width * dpr);
-        final y = ((map['y'] as num).toDouble() * dpr)
-            .clamp(0.0, size.height * dpr);
-        await const MethodChannel('com.example.webwrap/native_click')
-            .invokeMethod('tap', {'x': x, 'y': y});
+        final x = ((map['x'] as num).toDouble() * dpr).clamp(0.0, size.width * dpr);
+        final y = ((map['y'] as num).toDouble() * dpr).clamp(0.0, size.height * dpr);
+        await const MethodChannel('com.example.webwrap/native_click').invokeMethod('tap', {'x': x, 'y': y});
         return;
       }
-    } catch (e) {
-      debugPrint('Native tap fallback: $e');
-    }
-    _controller.runJavaScript('window.__tvNav && window.__tvNav.select();');
+    } catch (e) { debugPrint('Tap: $e'); }
+    _controller.runJavaScript('window.__tvNav&&window.__tvNav.select();');
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
-      return KeyEventResult.ignored;
-    }
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
     final k = event.logicalKey;
-    if (k == LogicalKeyboardKey.keyF ||
-        k == LogicalKeyboardKey.contextMenu ||
-        k == LogicalKeyboardKey.info) {
-      _cycleFit();
-      return KeyEventResult.handled;
-    }
-    if (k == LogicalKeyboardKey.arrowUp) {
-      _controller.runJavaScript('window.__tvNav&&window.__tvNav.move("up");');
-      return KeyEventResult.handled;
-    }
-    if (k == LogicalKeyboardKey.arrowDown) {
-      _controller.runJavaScript('window.__tvNav&&window.__tvNav.move("down");');
-      return KeyEventResult.handled;
-    }
-    if (k == LogicalKeyboardKey.arrowLeft) {
-      _controller.runJavaScript('window.__tvNav&&window.__tvNav.move("left");');
-      return KeyEventResult.handled;
-    }
-    if (k == LogicalKeyboardKey.arrowRight) {
-      _controller
-          .runJavaScript('window.__tvNav&&window.__tvNav.move("right");');
-      return KeyEventResult.handled;
-    }
-    if (k == LogicalKeyboardKey.enter ||
-        k == LogicalKeyboardKey.select ||
-        k == LogicalKeyboardKey.numpadEnter ||
-        k == LogicalKeyboardKey.gameButtonA ||
-        k == LogicalKeyboardKey.mediaPlayPause) {
-      _trustedTap();
-      return KeyEventResult.handled;
-    }
+    if (k == LogicalKeyboardKey.keyF || k == LogicalKeyboardKey.contextMenu || k == LogicalKeyboardKey.info) { _cycleFit(); return KeyEventResult.handled; }
+    if (k == LogicalKeyboardKey.arrowUp) { _controller.runJavaScript('window.__tvNav&&window.__tvNav.move("up");'); return KeyEventResult.handled; }
+    if (k == LogicalKeyboardKey.arrowDown) { _controller.runJavaScript('window.__tvNav&&window.__tvNav.move("down");'); return KeyEventResult.handled; }
+    if (k == LogicalKeyboardKey.arrowLeft) { _controller.runJavaScript('window.__tvNav&&window.__tvNav.move("left");'); return KeyEventResult.handled; }
+    if (k == LogicalKeyboardKey.arrowRight) { _controller.runJavaScript('window.__tvNav&&window.__tvNav.move("right");'); return KeyEventResult.handled; }
+    if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.select || k == LogicalKeyboardKey.numpadEnter || k == LogicalKeyboardKey.gameButtonA || k == LogicalKeyboardKey.mediaPlayPause) { _trustedTap(); return KeyEventResult.handled; }
     return KeyEventResult.ignored;
   }
 
@@ -378,37 +247,24 @@ class _WebViewScreenState extends State<WebViewScreen> {
     late final PlatformWebViewControllerCreationParams params;
     if (WebViewPlatform.instance is WebKitWebViewPlatform) {
       params = WebKitWebViewControllerCreationParams(
-        allowsInlineMediaPlayback:
-            widget.config.webview.allowInlineMediaPlayback,
-        mediaTypesRequiringUserAction: widget.config.webview.allowMediaPlayback
-            ? const <PlaybackMediaTypes>{}
-            : {PlaybackMediaTypes.audio, PlaybackMediaTypes.video},
+        allowsInlineMediaPlayback: widget.config.webview.allowInlineMediaPlayback,
+        mediaTypesRequiringUserAction: widget.config.webview.allowMediaPlayback ? const <PlaybackMediaTypes>{} : {PlaybackMediaTypes.audio, PlaybackMediaTypes.video},
       );
     } else {
       params = const PlatformWebViewControllerCreationParams();
     }
-    final WebViewController controller =
-        WebViewController.fromPlatformCreationParams(params);
+    final WebViewController controller = WebViewController.fromPlatformCreationParams(params);
 
     if (controller.platform is AndroidWebViewController) {
       AndroidWebViewController.enableDebugging(kDebugMode);
-      (controller.platform as AndroidWebViewController)
-          .setMediaPlaybackRequiresUserGesture(
-        !widget.config.webview.allowMediaPlayback,
-      );
+      (controller.platform as AndroidWebViewController).setMediaPlaybackRequiresUserGesture(!widget.config.webview.allowMediaPlayback);
     }
 
-    final cookieManager = WebViewCookieManager();
-    if (widget.config.webview.clearCookiesOnStart) {
-      cookieManager.clearCookies();
-    }
-
+    if (widget.config.webview.clearCookiesOnStart) WebViewCookieManager().clearCookies();
     final baseUri = Uri.tryParse(widget.config.app.websiteUrl);
 
     controller
-      ..setJavaScriptMode(widget.config.webview.enableJavascript
-          ? JavaScriptMode.unrestricted
-          : JavaScriptMode.disabled)
+      ..setJavaScriptMode(widget.config.webview.enableJavascript ? JavaScriptMode.unrestricted : JavaScriptMode.disabled)
       ..setBackgroundColor(Colors.black)
       ..setNavigationDelegate(NavigationDelegate(
         onProgress: (int progress) {},
@@ -416,40 +272,21 @@ class _WebViewScreenState extends State<WebViewScreen> {
         onPageFinished: (String url) async {
           _updateCanGoBack();
           await _injectAll();
-          try {
-            final title =
-                await _controller.getTitle() ?? 'Pagina senza titolo';
-            _cache.cachePage(url, title);
-          } catch (_) {}
+          try { _cache.cachePage(url, await _controller.getTitle() ?? 'Pagina'); } catch (_) {}
         },
         onWebResourceError: (WebResourceError error) {
-          if ((error.isForMainFrame ?? false) && error.errorCode != -999) {
-            debugPrint('WebView error: ${error.description}');
-          }
+          if ((error.isForMainFrame ?? false) && error.errorCode != -999) debugPrint('WV: ${error.description}');
         },
-        onHttpError: (HttpResponseError error) {
-          debugPrint('HTTP error: ${error.response?.statusCode}');
-        },
+        onHttpError: (HttpResponseError error) => debugPrint('HTTP: ${error.response?.statusCode}'),
         onNavigationRequest: (NavigationRequest request) {
           final native = _interceptor.handleNavigationRequest(request.url);
-          if (native == NavigationDecision.prevent) {
-            return NavigationDecision.prevent;
-          }
+          if (native == NavigationDecision.prevent) return NavigationDecision.prevent;
           if (request.isMainFrame && baseUri != null) {
             final uri = Uri.tryParse(request.url);
-            if (uri != null &&
-                (uri.scheme == 'http' || uri.scheme == 'https')) {
-              final target = uri.host
-                  .replaceFirst(RegExp(r'^www\.'), '')
-                  .toLowerCase();
-              final base = baseUri.host
-                  .replaceFirst(RegExp(r'^www\.'), '')
-                  .toLowerCase();
-              final ok = target == base || target.endsWith('.$base');
-              if (!ok) {
-                debugPrint('Blocked redirect: ${request.url}');
-                return NavigationDecision.prevent;
-              }
+            if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+              final target = uri.host.replaceFirst(RegExp(r'^www\.'), '').toLowerCase();
+              final base = baseUri.host.replaceFirst(RegExp(r'^www\.'), '').toLowerCase();
+              if (target != base && !target.endsWith('.$base')) return NavigationDecision.prevent;
             }
           }
           return native;
@@ -457,44 +294,26 @@ class _WebViewScreenState extends State<WebViewScreen> {
       ))
       ..loadRequest(Uri.parse(widget.config.app.websiteUrl));
 
-    if (widget.config.webview.userAgent != null) {
-      controller.setUserAgent(widget.config.webview.userAgent);
-    }
-    if (widget.config.webview.clearCacheOnStart) {
-      _cache.clearCache(controller);
-    } else {
-      _cache.enableWebViewCache(controller);
-    }
+    if (widget.config.webview.userAgent != null) controller.setUserAgent(widget.config.webview.userAgent);
+    if (widget.config.webview.clearCacheOnStart) { _cache.clearCache(controller); } else { _cache.enableWebViewCache(controller); }
 
     _controller = controller;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _focusNode.requestFocus();
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _focusNode.requestFocus(); });
   }
 
   Future<void> _updateCanGoBack() async {
     final can = await _controller.canGoBack();
-    if (mounted && can != _canGoBack) {
-      setState(() => _canGoBack = can);
-    }
+    if (mounted && can != _canGoBack) setState(() => _canGoBack = can);
   }
 
   Future<bool> _goBack() async {
-    if (await _controller.canGoBack()) {
-      await _controller.goBack();
-      _updateCanGoBack();
-      return false;
-    }
+    if (await _controller.canGoBack()) { await _controller.goBack(); _updateCanGoBack(); return false; }
     return true;
   }
 
   void _onDown(PointerDownEvent e) {
     if (e.position.dx < _edge && _canGoBack) {
-      setState(() {
-        _startPos = e.position;
-        _dragging = false;
-        _dragDist = 0;
-      });
+      setState(() { _startPos = e.position; _dragging = false; _dragDist = 0; });
     }
   }
 
@@ -502,21 +321,14 @@ class _WebViewScreenState extends State<WebViewScreen> {
     if (_startPos == null || !_canGoBack) return;
     final dx = e.position.dx - _startPos!.dx;
     if (dx > 10 && !_dragging) setState(() => _dragging = true);
-    if (_dragging && dx > 0) {
-      setState(
-          () => _dragDist = dx.clamp(0.0, MediaQuery.of(context).size.width));
-    }
+    if (_dragging && dx > 0) setState(() => _dragDist = dx.clamp(0.0, MediaQuery.of(context).size.width));
   }
 
   void _onUp(PointerUpEvent e) {
     if (_startPos == null) return;
     final limit = MediaQuery.of(context).size.width * 0.3;
     if (_canGoBack && _dragging && _dragDist > limit) _goBack();
-    setState(() {
-      _dragging = false;
-      _dragDist = 0;
-      _startPos = null;
-    });
+    setState(() { _dragging = false; _dragDist = 0; _startPos = null; });
   }
 
   @override
@@ -533,14 +345,10 @@ class _WebViewScreenState extends State<WebViewScreen> {
     SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
       statusBarColor: theme.statusBarColor,
       statusBarIconBrightness: theme.statusBarBrightness,
-      statusBarBrightness: theme.statusBarBrightness == Brightness.dark
-          ? Brightness.light
-          : Brightness.dark,
+      statusBarBrightness: theme.statusBarBrightness == Brightness.dark ? Brightness.light : Brightness.dark,
     ));
 
-    final opacity = _dragging
-        ? 1.0 - (_dragDist / 800.0).clamp(0.0, 0.3).toDouble()
-        : 1.0;
+    final opacity = _dragging ? 1.0 - (_dragDist / 800.0).clamp(0.0, 0.3).toDouble() : 1.0;
 
     return PopScope(
       canPop: false,
@@ -552,4 +360,57 @@ class _WebViewScreenState extends State<WebViewScreen> {
       child: Scaffold(
         backgroundColor: theme.backgroundColor,
         body: SafeArea(
-          bottom: fal
+          bottom: false,
+          child: Stack(
+            children: [
+              Focus(
+                focusNode: _focusNode,
+                autofocus: true,
+                onKeyEvent: _onKey,
+                child: Listener(
+                  onPointerDown: _onDown,
+                  onPointerMove: _onMove,
+                  onPointerUp: _onUp,
+                  child: Transform.scale(
+                    scale: _dragging ? 1.0 - (_dragDist / 2000.0) : 1.0,
+                    child: Opacity(
+                      opacity: opacity,
+                      child: ExcludeFocus(
+                        child: WebViewWidget(controller: _controller),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                top: 12,
+                right: 12,
+                child: SafeArea(
+                  child: Material(
+                    color: Colors.black54,
+                    borderRadius: BorderRadius.circular(24),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(24),
+                      onTap: _cycleFit,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(_fitIcons[_fitMode], color: Colors.white, size: 20),
+                            const SizedBox(width: 6),
+                            Text(_fitLabels[_fitMode], style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
