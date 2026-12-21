@@ -29,7 +29,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
   static const String _tvUA =
       'Mozilla/5.0 (Linux; Android 9; AFTMM Build/PS7233) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/70.0.3538.110 Safari/537.36';
 
-  // UA cadangan jika retry
   static const String _tvAltUA =
       'Mozilla/5.0 (Linux; Android 12; Amlogic S905X) AppleWebKit/537.36 (KHTML, like Gecko) Cobalt/25.0.0-gold (Generic/Android) Safari/537.36';
 
@@ -58,7 +57,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
   bool _exitDialogOpen = false;
   int _rootBackCount = 0;
 
-  // Debounce OK/Enter agar tidak double (a -> aa)
+  // Debounce OK/Enter agar 1x tekan = 1x aksi
   DateTime _lastOkAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   bool _isYouTubeUrl(String url) {
@@ -197,7 +196,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
     } catch(e){}
   }
 
-  // ==== Latar hitam polos & sembunyikan splash abu-abu YouTube TV ====
   if (!window.__blackBgInstalled) {
     window.__blackBgInstalled = true;
     var installBlackCss = function() {
@@ -236,7 +234,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
     setInterval(installBlackCss, 1200);
   }
 
-  // ==== Spoof tampilan "Versi" saja, Perangkat tetap Fire TV ====
   if (!window.__versionSpoofInstalled) {
     window.__versionSpoofInstalled = true;
     var VERSION_PREFIX = '25 (Amlogic, S905X, Android TV)/';
@@ -602,10 +599,10 @@ class _WebViewScreenState extends State<WebViewScreen> {
     }
   }
 
-  // OK/Enter: hanya native key sekali, tanpa JS click ganda
+  // OK/Enter: debounce 300ms, kirim native key 23 sekali saja
   Future<void> _tapOk() async {
     final now = DateTime.now();
-    if (now.difference(_lastOkAt) < const Duration(milliseconds: 260)) {
+    if (now.difference(_lastOkAt) < const Duration(milliseconds: 300)) {
       return;
     }
     _lastOkAt = now;
