@@ -25,7 +25,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
   late final URLInterceptorService _interceptor;
   final FocusNode _focusNode = FocusNode();
 
-  // UA TV stabil (ramah guest mode)
   static const String _tvUA =
       'Mozilla/5.0 (Linux; Android 9; AFTMM Build/PS7233) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/70.0.3538.110 Safari/537.36';
   static const String _tvAltUA =
@@ -43,10 +42,16 @@ class _WebViewScreenState extends State<WebViewScreen> {
   Timer? _loadTimer;
   Timer? _autoRetryTimer;
 
-  // Back press tracking
-  DateTime _lastRawBackAt = DateTime.fromMillisecondsSinceEpoch(0);
-  final List<DateTime> _backPressLog = [];
-  bool _slowBackBusy = false;
+  // ==== Kalibrasi jeda Back (standar/tengah) ====
+  static const int _bounceMs = 140; // duplikat 1 tekanan fisik
+  static const int _fastGapMs = 520; // gap <= 520ms dianggap cepat
+  static const int _slowGapMs = 900; // gap >= 900ms dianggap normal/lambat
+  static const int _burstWindowMs = 1500; // rentang total 3x cepat
+
+  DateTime _lastBackAt = DateTime.fromMillisecondsSinceEpoch(0);
+  final List<DateTime> _fastHits = [];
+  Timer? _pendingBackTimer;
+  bool _backExecuting = false;
   bool _exitDialogOpen = false;
   int _rootBackCount = 0;
 
@@ -229,19 +234,33 @@ class _WebViewScreenState extends State<WebViewScreen> {
           }
         }
 
-        var guideSel = 'ytlr-guide, #guide, .ytLrGuide, [role="dialog"], ytlr-popup, ytlr-dialog, ytlr-sheet, ytlr-account-selector, ytlr-profile-selector';
-        var guideEl = null;
-        var candidates = document.querySelectorAll(guideSel);
-        for (var j = 0; j < candidates.length; j++) {
-          var g = candidates[j];
-          var gr = g.getBoundingClientRect();
-          var gs = window.getComputedStyle(g);
-          if (gr.width > 100 && gr.height > 100 &&
-              gs.display !== 'none' &&
-              gs.visibility !== 'hidden' &&
-              parseFloat(gs.opacity || '1') > 0.1) {
-            guideEl = g;
-            break;
+        var sidebarSel = 'ytlr-guide, #guide, .ytLrGuide, ytlr-nav-guide';
+        var guideEl = document.querySelector(sidebarSel);
+        var guideWidth = 0;
+        var guideOpen = false;
+        if (guideEl) {
+          var gr = guideEl.getBoundingClientRect();
+          var gs = window.getComputedStyle(guideEl);
+          if (gs.display !== 'none' && gs.visibility !== 'hidden' && parseFloat(gs.opacity || '1') > 0.1) {
+            guideWidth = gr.width;
+            if (gr.width > 220 && gr.height > 200) guideOpen = true;
+          }
+        }
+
+        var active = document.activeElement;
+        var activeText = '';
+        var activeIsSidebar = false;
+        if (active) {
+          activeText = ((active.innerText || '') + ' ' + (active.getAttribute('aria-label') || '')).toLowerCase().trim();
+          var ar = active.getBoundingClientRect();
+          var menuWords = ['beranda', 'home', 'login', 'masuk', 'setelan', 'settings', 'telusuri', 'search', 'shorts', 'subscription', 'koleksi', 'musik', 'film', 'game', 'berita', 'olahraga'];
+          if (ar.left < 380 && ar.width < 420 && ar.height < 160) {
+            for (var m = 0; m < menuWords.length; m++) {
+              if (activeText.indexOf(menuWords[m]) !== -1) {
+                activeIsSidebar = true;
+                break;
+              }
+            }
           }
         }
 
@@ -250,21 +269,18 @@ class _WebViewScreenState extends State<WebViewScreen> {
                       bodyText.indexOf('Login dengan ponsel') !== -1 ||
                       bodyText.indexOf('Sign in') !== -1;
 
-        var active = document.activeElement;
-        var activeInGuide = false;
-        if (active && active.closest) {
-          activeInGuide = !!active.closest(guideSel);
-        }
-
-        var hasGuide = (!!guideEl || activeInGuide) && !isLogin;
+        var hasGuide = (guideOpen || activeIsSidebar) && !isLogin;
         var isProfile = hasGuide;
-
         var isWatch = hasVideo || /[?&]v=/.test(hash) || path.indexOf('/watch') !== -1;
 
         return JSON.stringify({
           hash: hash,
           path: path,
           hasVideo: hasVideo,
+          guideWidth: guideWidth,
+          guideOpen: guideOpen,
+          activeIsSidebar: activeIsSidebar,
+          activeText: activeText,
           hasGuide: hasGuide,
           isProfile: isProfile,
           isLogin: isLogin,
@@ -433,46 +449,55 @@ class _WebViewScreenState extends State<WebViewScreen> {
     await _showExitDialogSafe();
   }
 
-  // Dipanggil oleh Focus dan PopScope; deduplikasi event fisik yang sama
-  Future<void> _onSystemBack() async {
+  // ==== Logika jeda Back (standar/tengah) ====
+  void _onSystemBack() {
     if (_exitDialogOpen) return;
     final now = DateTime.now();
+    final gap = now.difference(_lastBackAt).inMilliseconds;
 
-    // Abaikan duplikat dari satu tekanan fisik (Focus + PopScope)
-    if (now.difference(_lastRawBackAt) < const Duration(milliseconds: 160)) {
-      return;
-    }
-    _lastRawBackAt = now;
+    // Duplikat 1 tekanan fisik (Focus + PopScope)
+    if (gap < _bounceMs) return;
+    _lastBackAt = now;
 
-    // Bersihkan log lama (> 1,4 detik)
-    _backPressLog.removeWhere(
-        (t) => now.difference(t) > const Duration(milliseconds: 1400));
-    _backPressLog.add(now);
-
-    // Deteksi spam cepat: 3 tekanan dalam <= 1,3 detik
-    final fastBurst = _backPressLog.length >= 3 &&
-        now.difference(_backPressLog.first) <=
-            const Duration(milliseconds: 1300);
-
-    if (fastBurst) {
-      _backPressLog.clear();
-      _rootBackCount = 0;
-      await _showExitDialogSafe();
-      return;
+    // Jika gap <= _fastGapMs -> hitung sebagai burst cepat
+    if (gap <= _fastGapMs) {
+      _fastHits.add(now);
+    } else {
+      _fastHits.clear();
     }
 
-    // Tekan pelan / normal -> satu langkah Back
-    if (_slowBackBusy) return;
-    _slowBackBusy = true;
-    try {
-      if (_isYouTubeUrl(_currentUrl)) {
-        await _handleTvBack();
-      } else {
-        await _handleExitRequest();
+    // Buang jejak lama di luar jendela burst
+    _fastHits.removeWhere((t) =>
+        now.difference(t) > const Duration(milliseconds: _burstWindowMs));
+
+    // 3x cepat dalam jendela -> dialog keluar
+    if (_fastHits.length >= 3) {
+      _fastHits.clear();
+      _pendingBackTimer?.cancel();
+      _pendingBackTimer = null;
+      _showExitDialogSafe();
+      return;
+    }
+
+    // Tunda eksekusi Back normal sedikit (180ms) agar tidak terasa nyangkut
+    _pendingBackTimer?.cancel();
+    _pendingBackTimer = Timer(const Duration(milliseconds: 180), () async {
+      _pendingBackTimer = null;
+      if (_exitDialogOpen) return;
+      if (_fastHits.length >= 3) return;
+      if (_backExecuting) return;
+
+      _backExecuting = true;
+      try {
+        if (_isYouTubeUrl(_currentUrl)) {
+          await _handleTvBack();
+        } else {
+          await _handleExitRequest();
+        }
+      } finally {
+        _backExecuting = false;
       }
-    } finally {
-      _slowBackBusy = false;
-    }
+    });
   }
 
   Future<void> _handleTvBack() async {
@@ -487,13 +512,11 @@ class _WebViewScreenState extends State<WebViewScreen> {
     final wasProfile = before['isProfile'] == true || before['hasGuide'] == true;
     final wasLogin = before['isLogin'] == true;
 
-    // Jika sudah berada di profil/guide (bukan layar login) -> dialog keluar
     if (wasProfile && !wasLogin) {
       await _showExitDialogSafe();
       return;
     }
 
-    // Kirim satu kali Escape native untuk Back ke YouTube TV
     await _sendNativeKey(111);
     await Future.delayed(const Duration(milliseconds: 750));
 
@@ -503,14 +526,12 @@ class _WebViewScreenState extends State<WebViewScreen> {
         (after['isProfile'] == true || after['hasGuide'] == true) &&
             after['isLogin'] != true;
 
-    // Fallback JS Escape hanya jika masih di video dan native tidak bereaksi
     if (wasWatch && nowWatch) {
       await _controller.runJavaScript(
           'window.__tubeSendKey && window.__tubeSendKey("Escape","Escape",27);');
       await Future.delayed(const Duration(milliseconds: 450));
     }
 
-    // Dari watch -> home, atau home -> guide: jangan tampilkan dialog
     if (wasWatch || nowWatch) {
       _rootBackCount = 0;
       return;
@@ -520,7 +541,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
       return;
     }
 
-    // Di home yang benar-benar tidak bereaksi: butuh 2 tekanan pelan baru dialog
     _rootBackCount++;
     if (_rootBackCount >= 2) {
       _rootBackCount = 0;
@@ -546,7 +566,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
     if (k == LogicalKeyboardKey.escape ||
         k == LogicalKeyboardKey.browserBack ||
         k == LogicalKeyboardKey.goBack) {
-      _onSystemBack();
+      if (event is KeyDownEvent) _onSystemBack();
       return KeyEventResult.handled;
     }
 
@@ -721,6 +741,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
         onPageStarted: (String url) {
           _currentUrl = url;
           _rootBackCount = 0;
+          _fastHits.clear();
           _cache.saveLastUrl(url);
           _injectEarlyPatch();
           if (mounted) {
@@ -823,6 +844,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
   void dispose() {
     _loadTimer?.cancel();
     _autoRetryTimer?.cancel();
+    _pendingBackTimer?.cancel();
     _focusNode.dispose();
     _connectivity.dispose();
     super.dispose();
@@ -834,7 +856,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
       canPop: false,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
-        await _onSystemBack();
+        _onSystemBack();
       },
       child: Scaffold(
         backgroundColor: Colors.black,
