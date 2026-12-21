@@ -124,7 +124,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
         style.id = styleId;
 
         if ($mode === 0) {
-          // Fit / Contain (rasio asli)
           style.innerHTML = `
             video {
               object-fit: contain !important;
@@ -136,7 +135,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
             }
           `;
         } else if ($mode === 1) {
-          // Penuh / Cover (zoom memenuhi layar)
           style.innerHTML = `
             video {
               object-fit: cover !important;
@@ -160,7 +158,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
             }
           `;
         } else {
-          // Stretch / Fill (dipaksa penuh)
           style.innerHTML = `
             video {
               object-fit: fill !important;
@@ -620,230 +617,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
       ),
     );
 
-    final double drnter ||
-        key == LogicalKeyboardKey.gameButtonA) {
-      _webViewController.runJavaScript(
-          'window.__tvNav && window.__tvNav.select();');
-      return KeyEventResult.handled;
-    }
-
-    return KeyEventResult.ignored;
-  }
-
-  /// Initialize WebView
-  void _initializeWebView() {
-    late final PlatformWebViewControllerCreationParams params;
-
-    if (WebViewPlatform.instance is WebKitWebViewPlatform) {
-      params = WebKitWebViewControllerCreationParams(
-        allowsInlineMediaPlayback:
-            widget.config.webview.allowInlineMediaPlayback,
-        mediaTypesRequiringUserAction:
-            widget.config.webview.allowMediaPlayback
-                ? const <PlaybackMediaTypes>{}
-                : {
-                    PlaybackMediaTypes.audio,
-                    PlaybackMediaTypes.video,
-                  },
-      );
-    } else {
-      params = const PlatformWebViewControllerCreationParams();
-    }
-
-    final WebViewController controller =
-        WebViewController.fromPlatformCreationParams(params);
-
-    if (controller.platform is AndroidWebViewController) {
-      AndroidWebViewController.enableDebugging(kDebugMode);
-      (controller.platform as AndroidWebViewController)
-          .setMediaPlaybackRequiresUserGesture(
-        !widget.config.webview.allowMediaPlayback,
-      );
-    }
-
-    final cookieManager = WebViewCookieManager();
-    if (widget.config.webview.clearCookiesOnStart) {
-      cookieManager.clearCookies();
-    }
-
-    final baseUri = Uri.tryParse(widget.config.app.websiteUrl);
-
-    controller
-      ..setJavaScriptMode(
-        widget.config.webview.enableJavascript
-            ? JavaScriptMode.unrestricted
-            : JavaScriptMode.disabled,
-      )
-      ..setBackgroundColor(Colors.white)
-      ..setNavigationDelegate(
-        NavigationDelegate(
-          onProgress: (int progress) {},
-          onPageStarted: (String url) {
-            _cacheService.saveLastUrl(url);
-          },
-          onPageFinished: (String url) async {
-            _updateCanGoBack();
-            await _injectScripts();
-
-            try {
-              final title =
-                  await _webViewController.getTitle() ?? 'Pagina senza titolo';
-              _cacheService.cachePage(url, title);
-            } catch (e) {
-              // Silently fail
-            }
-          },
-          onWebResourceError: (WebResourceError error) {
-            if (error.isForMainFrame ?? false) {
-              if (error.errorCode == -999) return;
-              debugPrint('WebView Error: ${error.description}');
-            }
-          },
-          onHttpError: (HttpResponseError error) {
-            debugPrint('HTTP Error: ${error.response?.statusCode}');
-          },
-          onNavigationRequest: (NavigationRequest request) {
-            // 1. Intercept native URLs (tel:, mailto:, whatsapp:, dll)
-            final nativeDecision =
-                _urlInterceptorService.handleNavigationRequest(request.url);
-            if (nativeDecision == NavigationDecision.prevent) {
-              return NavigationDecision.prevent;
-            }
-
-            // 2. Blokir redirect iklan ke domain luar pada main frame
-            if (request.isMainFrame && baseUri != null) {
-              final uri = Uri.tryParse(request.url);
-              if (uri != null &&
-                  (uri.scheme == 'http' || uri.scheme == 'https')) {
-                final targetHost = uri.host
-                    .replaceFirst(RegExp(r'^www\.'), '')
-                    .toLowerCase();
-                final baseHost = baseUri.host
-                    .replaceFirst(RegExp(r'^www\.'), '')
-                    .toLowerCase();
-
-                final isAllowed = targetHost == baseHost ||
-                    targetHost.endsWith('.$baseHost');
-
-                if (!isAllowed) {
-                  debugPrint('Bloccato redirect: ${request.url}');
-                  return NavigationDecision.prevent;
-                }
-              }
-            }
-
-            return nativeDecision;
-          },
-        ),
-      )
-      ..loadRequest(Uri.parse(widget.config.app.websiteUrl));
-
-    if (widget.config.webview.userAgent != null) {
-      controller.setUserAgent(widget.config.webview.userAgent);
-    }
-
-    if (widget.config.webview.clearCacheOnStart) {
-      _cacheService.clearCache(controller);
-    } else {
-      _cacheService.enableWebViewCache(controller);
-    }
-
-    _webViewController = controller;
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _focusNode.requestFocus();
-    });
-  }
-
-  /// Update can go back state
-  Future<void> _updateCanGoBack() async {
-    final canGoBack = await _webViewController.canGoBack();
-    if (mounted && canGoBack != _canGoBack) {
-      setState(() {
-        _canGoBack = canGoBack;
-      });
-    }
-  }
-
-  /// Handle back navigation
-  Future<bool> _handleBackNavigation() async {
-    if (await _webViewController.canGoBack()) {
-      await _webViewController.goBack();
-      _updateCanGoBack();
-      return false;
-    }
-    return true;
-  }
-
-  /// Handle pointer down event
-  void _handlePointerDown(PointerDownEvent event) {
-    if (event.position.dx < _edgeThreshold && _canGoBack) {
-      setState(() {
-        _startPosition = event.position;
-        _isDragging = false;
-        _dragDistance = 0.0;
-      });
-    }
-  }
-
-  /// Handle pointer move event
-  void _handlePointerMove(PointerMoveEvent event) {
-    if (_startPosition == null || !_canGoBack) return;
-
-    final dx = event.position.dx - _startPosition!.dx;
-
-    if (dx > 10 && !_isDragging) {
-      setState(() {
-        _isDragging = true;
-      });
-    }
-
-    if (_isDragging && dx > 0) {
-      setState(() {
-        _dragDistance = dx.clamp(0.0, MediaQuery.of(context).size.width);
-      });
-    }
-  }
-
-  /// Handle pointer up event
-  void _handlePointerUp(PointerUpEvent event) {
-    if (_startPosition == null) return;
-
-    final threshold = MediaQuery.of(context).size.width * 0.3;
-
-    if (_canGoBack && _isDragging && _dragDistance > threshold) {
-      _handleBackNavigation();
-    }
-
-    setState(() {
-      _isDragging = false;
-      _dragDistance = 0.0;
-      _startPosition = null;
-    });
-  }
-
-  @override
-  void dispose() {
-    _focusNode.dispose();
-    _connectivityService.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final currentBrightness = MediaQuery.of(context).platformBrightness;
-    final currentTheme = widget.config.theme.getTheme(currentBrightness);
-
-    SystemChrome.setSystemUIOverlayStyle(
-      SystemUiOverlayStyle(
-        statusBarColor: currentTheme.statusBarColor,
-        statusBarIconBrightness: currentTheme.statusBarBrightness,
-        statusBarBrightness: currentTheme.statusBarBrightness == Brightness.dark
-            ? Brightness.light
-            : Brightness.dark,
-      ),
-    );
-
     final double dragOpacity = _isDragging
         ? 1.0 - (_dragDistance / 800.0).clamp(0.0, 0.3).toDouble()
         : 1.0;
@@ -861,24 +634,67 @@ class _WebViewScreenState extends State<WebViewScreen> {
         backgroundColor: currentTheme.backgroundColor,
         body: SafeArea(
           bottom: false,
-          child: Focus(
-            focusNode: _focusNode,
-            autofocus: true,
-            onKeyEvent: _onKeyEvent,
-            child: Listener(
-              onPointerDown: _handlePointerDown,
-              onPointerMove: _handlePointerMove,
-              onPointerUp: _handlePointerUp,
-              child: Transform.scale(
-                scale: _isDragging ? 1.0 - (_dragDistance / 2000.0) : 1.0,
-                child: Opacity(
-                  opacity: dragOpacity,
-                  child: ExcludeFocus(
-                    child: WebViewWidget(controller: _webViewController),
+          child: Stack(
+            children: [
+              Focus(
+                focusNode: _focusNode,
+                autofocus: true,
+                onKeyEvent: _onKeyEvent,
+                child: Listener(
+                  onPointerDown: _handlePointerDown,
+                  onPointerMove: _handlePointerMove,
+                  onPointerUp: _handlePointerUp,
+                  child: Transform.scale(
+                    scale: _isDragging ? 1.0 - (_dragDistance / 2000.0) : 1.0,
+                    child: Opacity(
+                      opacity: dragOpacity,
+                      child: ExcludeFocus(
+                        child: WebViewWidget(controller: _webViewController),
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
+              Positioned(
+                top: 12,
+                right: 12,
+                child: SafeArea(
+                  child: Material(
+                    color: Colors.black.withOpacity(0.65),
+                    borderRadius: BorderRadius.circular(24),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(24),
+                      onTap: _cycleFitMode,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _fitIcons[_fitMode],
+                              color: Colors.white,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              _fitLabels[_fitMode],
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
