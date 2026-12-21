@@ -28,25 +28,28 @@ jobs:
     - name: Install dependencies
       run: flutter pub get
 
-    # Langkah Baru: Paksa Gradle memakai Mirror Maven
+    # Menyuntikkan mirror Maven di level Settings agar kompatibel dengan Gradle 9
     - name: Konfigurasi Mirror Maven untuk Gradle
       run: |
         mkdir -p ~/.gradle/init.d
         cat << 'EOF' > ~/.gradle/init.d/maven-mirror.gradle
-        allprojects {
-            buildscript {
+        beforeSettings { settings ->
+            settings.pluginManagement {
+                repositories {
+                    maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }
+                    maven { url "https://maven.aliyun.com/repository/public" }
+                    gradlePluginPortal()
+                    google()
+                    mavenCentral()
+                }
+            }
+            settings.dependencyResolutionManagement {
                 repositories {
                     maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }
                     maven { url "https://maven.aliyun.com/repository/public" }
                     google()
                     mavenCentral()
                 }
-            }
-            repositories {
-                maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }
-                maven { url "https://maven.aliyun.com/repository/public" }
-                google()
-                mavenCentral()
             }
         }
         EOF
