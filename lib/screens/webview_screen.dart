@@ -103,120 +103,193 @@ class _WebViewScreenState extends State<WebViewScreen> {
 (function() {
   if (!window.__adBlockActive) {
     window.__adBlockActive = true;
-    window.open = function() { return null; };
+
+    // Popup palsu agar timer iklan situs tetap lanjut ke video
+    window.open = function(url) {
+      return {
+        closed: false,
+        focus: function() {},
+        blur: function() {},
+        close: function() { this.closed = true; },
+        location: { href: '', replace: function() {}, assign: function() {} },
+        document: { open: function() {}, write: function() {}, close: function() {} }
+      };
+    };
     window.alert = function() {};
     window.confirm = function() { return false; };
-    document.addEventListener('click', function(e) {
-      var el = e.target;
-      while (el && el.tagName != 'A') el = el.parentElement;
-      if (el && el.href) {
-        try {
-          var u = new URL(el.href, window.location.href);
-          if ((u.protocol == 'http:' || u.protocol == 'https:') &&
-              u.hostname.indexOf('cinevar.cc') == -1) {
-            e.preventDefault();
-            e.stopPropagation();
-            return false;
-          }
-        } catch(err) {}
-      }
-    }, true);
+
+    // JANGAN blokir klik sembarang link yang dibutuhkan player.
     setInterval(function() {
-      var sels = ['iframe[src*="ads"]','iframe[src*="adservice"]','iframe[src*="doubleclick"]','iframe[src*="exoclick"]','iframe[src*="propeller"]','iframe[src*="popunder"]','ins.adsbygoogle','div[id*="google_ads"]','div[class*="ad-overlay"]','div[class*="popunder"]'];
+      var sels = [
+        'iframe[src*="doubleclick"]',
+        'iframe[src*="exoclick"]',
+        'iframe[src*="popunder"]',
+        'ins.adsbygoogle',
+        'div[id*="google_ads"]'
+      ];
       sels.forEach(function(s) {
         try { document.querySelectorAll(s).forEach(function(el) { el.remove(); }); } catch(e) {}
       });
-      try { document.querySelectorAll('a[target="_blank"]').forEach(function(a) { a.removeAttribute('target'); }); } catch(e) {}
+      // Pastikan iframe player mengizinkan autoplay
+      try {
+        document.querySelectorAll('iframe').forEach(function(f) {
+          var allow = f.getAttribute('allow') || '';
+          if (allow.indexOf('autoplay') === -1) {
+            f.setAttribute('allow', (allow + '; autoplay; encrypted-media; fullscreen; picture-in-picture').trim());
+          }
+        });
+      } catch(e) {}
     }, 1000);
   }
 
-  if (!window.__tvNavReady) {
-    window.__tvNavReady = true;
-    var st = document.createElement('style');
-    st.innerHTML = ':focus{outline:3px solid #00e5ff!important;outline-offset:3px!important;border-radius:6px!important;}';
-    document.head.appendChild(st);
-
-    function getFocusable() {
-      var sel = 'a[href],button,input,select,textarea,video,[tabindex],[role="button"],[onclick],.btn';
-      return Array.prototype.slice.call(document.querySelectorAll(sel)).filter(function(el) {
-        var r = el.getBoundingClientRect();
-        var s = window.getComputedStyle(el);
-        return r.width > 10 && r.height > 10 && s.display != 'none' && s.visibility != 'hidden' && s.opacity != '0';
-      });
-    }
-
-    function move(dir) {
-      var list = getFocusable();
-      if (!list.length) {
-        if (dir == 'up') window.scrollBy({top:-200,behavior:'smooth'});
-        if (dir == 'down') window.scrollBy({top:200,behavior:'smooth'});
-        if (dir == 'left') window.scrollBy({left:-200,behavior:'smooth'});
-        if (dir == 'right') window.scrollBy({left:200,behavior:'smooth'});
-        return;
-      }
-      var cur = document.activeElement;
-      if (!cur || list.indexOf(cur) == -1) {
-        list[0].focus();
-        list[0].scrollIntoView({block:'center',behavior:'smooth'});
-        return;
-      }
-      var cr = cur.getBoundingClientRect();
-      var cx = cr.left + cr.width / 2;
-      var cy = cr.top + cr.height / 2;
-      var best = null;
-      var bestScore = 1e9;
-      list.forEach(function(el) {
-        if (el == cur) return;
-        var r = el.getBoundingClientRect();
-        var x = r.left + r.width / 2;
-        var y = r.top + r.height / 2;
-        var dx = x - cx;
-        var dy = y - cy;
-        var ok = false;
-        if (dir == 'down' && dy > 10 && Math.abs(dx) < Math.abs(dy) * 2.5) ok = true;
-        if (dir == 'up' && dy < -10 && Math.abs(dx) < Math.abs(dy) * 2.5) ok = true;
-        if (dir == 'right' && dx > 10 && Math.abs(dy) < Math.abs(dx) * 2.5) ok = true;
-        if (dir == 'left' && dx < -10 && Math.abs(dy) < Math.abs(dx) * 2.5) ok = true;
-        if (ok) {
-          var d = Math.sqrt(dx*dx + dy*dy);
-          if (d < bestScore) { bestScore = d; best = el; }
-        }
-      });
-      if (best) {
-        best.focus();
-        best.scrollIntoView({block:'center',inline:'center',behavior:'smooth'});
-      } else {
-        if (dir == 'up') window.scrollBy({top:-200,behavior:'smooth'});
-        if (dir == 'down') window.scrollBy({top:200,behavior:'smooth'});
-        if (dir == 'left') window.scrollBy({left:-200,behavior:'smooth'});
-        if (dir == 'right') window.scrollBy({left:200,behavior:'smooth'});
-      }
-    }
-
-    function select() {
-      var el = document.activeElement;
-      if (!el || el == document.body) {
-        var list = getFocusable();
-        if (list.length) el = list[0];
-      }
-      if (el) { try { el.click(); } catch(e) {} }
-    }
-
-    function getActiveCenter() {
-      var el = document.activeElement;
-      if (!el || el == document.body) return null;
+  function getFocusable() {
+    var sel = 'a[href],button,video,[tabindex],[role="button"],[onclick],.btn';
+    return Array.prototype.slice.call(document.querySelectorAll(sel)).filter(function(el) {
+      // Jangan pilih progress bar/range agar OK tidak memunculkan preview 41:46
+      if (el.tagName === 'INPUT') return false;
       var r = el.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) return null;
-      return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+      var s = window.getComputedStyle(el);
+      return r.width > 10 && r.height > 10 &&
+             s.display != 'none' &&
+             s.visibility != 'hidden' &&
+             s.opacity != '0';
+    }).sort(function(a, b) {
+      var re = /play|putar|tonton|resume|lanjut/i;
+      var aText = (a.innerText || '') + ' ' + (a.getAttribute('aria-label') || '') + ' ' + (a.title || '') + ' ' + (a.className || '');
+      var bText = (b.innerText || '') + ' ' + (b.getAttribute('aria-label') || '') + ' ' + (b.title || '') + ' ' + (b.className || '');
+      return (re.test(bText) ? 1 : 0) - (re.test(aText) ? 1 : 0);
+    });
+  }
+
+  function forcePlay() {
+    var videos = Array.prototype.slice.call(document.querySelectorAll('video'));
+    var video = videos.find(function(v) {
+      return v.offsetWidth > 50 || v.readyState > 0 || v.currentSrc;
+    }) || videos[0];
+
+    if (video) {
+      // Tampilkan video di lapisan paling depan
+      video.style.setProperty('z-index', '2147483647', 'important');
+      video.style.setProperty('position', 'relative', 'important');
+      video.style.setProperty('opacity', '1', 'important');
+      video.style.setProperty('visibility', 'visible', 'important');
+      video.style.setProperty('display', 'block', 'important');
+      video.setAttribute('playsinline', 'true');
+      video.setAttribute('webkit-playsinline', 'true');
+      video.setAttribute('preload', 'auto');
+      video.controls = true;
+
+      // Coba play; jika ditolak, mute dulu lalu unmute
+      var p = video.play();
+      if (p && p.catch) {
+        p.catch(function() {
+          video.muted = true;
+          var p2 = video.play();
+          if (p2 && p2.then) {
+            p2.then(function() {
+              setTimeout(function() { video.muted = false; }, 300);
+            }).catch(function() {});
+          }
+        });
+      }
+
+      // Hilangkan poster/overlay penutup saat video sudah jalan
+      setTimeout(function() {
+        if (!video.paused) {
+          document.querySelectorAll('.vds-poster,.vds-play-button,.poster,.player-overlay').forEach(function(el) {
+            el.style.pointerEvents = 'none';
+            el.style.opacity = '0';
+            el.style.visibility = 'hidden';
+          });
+        }
+      }, 600);
+      return true;
     }
 
-    window.__tvNav = {
-      move: move,
-      select: select,
-      getFocusable: getFocusable,
-      getActiveCenter: getActiveCenter
-    };
+    // Jika tidak ada elemen video langsung, klik tombol Play khusus
+    var playBtn = document.querySelector(
+      'button.vds-play-button,button[aria-label*="Play" i],[data-testid="play-button"],.play-button,.vjs-big-play-button,.jw-display-icon-display,button[title*="Play" i]'
+    );
+    if (playBtn) {
+      playBtn.click();
+      return true;
+    }
+    return false;
   }
+
+  function move(dir) {
+    var list = getFocusable();
+    if (!list.length) {
+      if (dir == 'up') window.scrollBy({top:-200,behavior:'smooth'});
+      if (dir == 'down') window.scrollBy({top:200,behavior:'smooth'});
+      if (dir == 'left') window.scrollBy({left:-200,behavior:'smooth'});
+      if (dir == 'right') window.scrollBy({left:200,behavior:'smooth'});
+      return;
+    }
+    var cur = document.activeElement;
+    if (!cur || list.indexOf(cur) == -1) {
+      list[0].focus();
+      list[0].scrollIntoView({block:'center',behavior:'smooth'});
+      return;
+    }
+    var cr = cur.getBoundingClientRect();
+    var cx = cr.left + cr.width / 2;
+    var cy = cr.top + cr.height / 2;
+    var best = null;
+    var bestScore = 1e9;
+    list.forEach(function(el) {
+      if (el == cur) return;
+      var r = el.getBoundingClientRect();
+      var x = r.left + r.width / 2;
+      var y = r.top + r.height / 2;
+      var dx = x - cx;
+      var dy = y - cy;
+      var ok = false;
+      if (dir == 'down' && dy > 10 && Math.abs(dx) < Math.abs(dy) * 2.5) ok = true;
+      if (dir == 'up' && dy < -10 && Math.abs(dx) < Math.abs(dy) * 2.5) ok = true;
+      if (dir == 'right' && dx > 10 && Math.abs(dy) < Math.abs(dx) * 2.5) ok = true;
+      if (dir == 'left' && dx < -10 && Math.abs(dy) < Math.abs(dx) * 2.5) ok = true;
+      if (ok) {
+        var d = Math.sqrt(dx*dx + dy*dy);
+        if (d < bestScore) { bestScore = d; best = el; }
+      }
+    });
+    if (best) {
+      best.focus();
+      best.scrollIntoView({block:'center',inline:'center',behavior:'smooth'});
+    } else {
+      if (dir == 'up') window.scrollBy({top:-200,behavior:'smooth'});
+      if (dir == 'down') window.scrollBy({top:200,behavior:'smooth'});
+      if (dir == 'left') window.scrollBy({left:-200,behavior:'smooth'});
+      if (dir == 'right') window.scrollBy({left:200,behavior:'smooth'});
+    }
+  }
+
+  function select() {
+    if (forcePlay()) return;
+    var el = document.activeElement;
+    if (!el || el == document.body) {
+      var list = getFocusable();
+      if (list.length) el = list[0];
+    }
+    if (el) { try { el.click(); } catch(e) {} }
+  }
+
+  function getActiveCenter() {
+    var el = document.activeElement;
+    if (!el || el == document.body || el.tagName === 'INPUT') return null;
+    var r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return null;
+    return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+  }
+
+  window.__tvNav = {
+    move: move,
+    select: select,
+    forcePlay: forcePlay,
+    getFocusable: getFocusable,
+    getActiveCenter: getActiveCenter
+  };
 })();
 ''';
     try {
@@ -228,6 +301,12 @@ class _WebViewScreenState extends State<WebViewScreen> {
   }
 
   Future<void> _trustedTap() async {
+    // Pertama coba paksa video tampil/putar
+    try {
+      await _controller.runJavaScript(
+          '(function(){if(window.__tvNav&&window.__tvNav.forcePlay){window.__tvNav.forcePlay();return true;}return false;})();');
+    } catch (_) {}
+
     try {
       final raw = await _controller.runJavaScriptReturningResult(
         'JSON.stringify(window.__tvNav && window.__tvNav.getActiveCenter ? window.__tvNav.getActiveCenter() : null)',
@@ -287,7 +366,8 @@ class _WebViewScreenState extends State<WebViewScreen> {
     if (k == LogicalKeyboardKey.enter ||
         k == LogicalKeyboardKey.select ||
         k == LogicalKeyboardKey.numpadEnter ||
-        k == LogicalKeyboardKey.gameButtonA) {
+        k == LogicalKeyboardKey.gameButtonA ||
+        k == LogicalKeyboardKey.mediaPlayPause) {
       _trustedTap();
       return KeyEventResult.handled;
     }
@@ -329,7 +409,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
       ..setJavaScriptMode(widget.config.webview.enableJavascript
           ? JavaScriptMode.unrestricted
           : JavaScriptMode.disabled)
-      ..setBackgroundColor(Colors.white)
+      ..setBackgroundColor(Colors.black)
       ..setNavigationDelegate(NavigationDelegate(
         onProgress: (int progress) {},
         onPageStarted: (String url) => _cache.saveLastUrl(url),
@@ -472,71 +552,4 @@ class _WebViewScreenState extends State<WebViewScreen> {
       child: Scaffold(
         backgroundColor: theme.backgroundColor,
         body: SafeArea(
-          bottom: false,
-          child: Stack(
-            children: [
-              Focus(
-                focusNode: _focusNode,
-                autofocus: true,
-                onKeyEvent: _onKey,
-                child: Listener(
-                  onPointerDown: _onDown,
-                  onPointerMove: _onMove,
-                  onPointerUp: _onUp,
-                  child: Transform.scale(
-                    scale: _dragging ? 1.0 - (_dragDist / 2000.0) : 1.0,
-                    child: Opacity(
-                      opacity: opacity,
-                      child: ExcludeFocus(
-                        child: WebViewWidget(controller: _controller),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              Positioned(
-                top: 12,
-                right: 12,
-                child: SafeArea(
-                  child: Material(
-                    color: Colors.black54,
-                    borderRadius: BorderRadius.circular(24),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(24),
-                      onTap: _cycleFit,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 8,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              _fitIcons[_fitMode],
-                              color: Colors.white,
-                              size: 20,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              _fitLabels[_fitMode],
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
+          bottom: fal
