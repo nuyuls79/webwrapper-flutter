@@ -24,60 +24,34 @@ class _WebViewScreenState extends State<WebViewScreen> {
   late final URLInterceptorService _interceptor;
   final FocusNode _focusNode = FocusNode();
 
-  // UA Cobalt 25 Android TV (seperti TVHTML5 / Amlogic S905X)
+  // UA Cobalt 25 Android TV (TVHTML5 / Amlogic) agar YouTube memuat Leanback TV
   static const String _tvUA =
       'Mozilla/5.0 (Linux; Android 12; Amlogic S905X) AppleWebKit/537.36 (KHTML, like Gecko) Cobalt/25.0.0-gold (Generic/Android) Safari/537.36';
-  static const String _desktopUA =
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
-  static const String _mobileUA =
-      'Mozilla/5.0 (Linux; Android 13; itel P55) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
 
-  int _uaMode = 0; // 0 = TV (Cobalt), 1 = Desktop, 2 = HP
   bool? _prevConn;
   bool _canGoBack = false;
-  Offset? _startPos;
-  double _dragDist = 0;
-  bool _dragging = false;
-  static const double _edge = 20;
-
-  int _fitMode = 0;
-  static const List<String> _fitLabels = ['Fit', 'Penuh', 'Stretch'];
-  static const List<IconData> _fitIcons = [
-    Icons.fit_screen,
-    Icons.fullscreen,
-    Icons.aspect_ratio,
-  ];
-
   String? _userScriptCache;
   String _currentUrl = '';
-
-  String get _currentUA =>
-      _uaMode == 0 ? _tvUA : (_uaMode == 1 ? _desktopUA : _mobileUA);
-  String get _uaLabel =>
-      _uaMode == 0 ? 'TV' : (_uaMode == 1 ? 'Desktop' : 'HP');
-  IconData get _uaIcon => _uaMode == 0
-      ? Icons.tv
-      : (_uaMode == 1 ? Icons.desktop_windows : Icons.phone_android);
-
-  bool get _isTvMode => _uaMode == 0;
 
   bool _isYouTubeUrl(String url) {
     final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
     return host.endsWith('youtube.com') || host == 'youtu.be';
   }
 
-  bool _isYouTubeTvUrl(String url) {
-    final uri = Uri.tryParse(url);
-    if (uri == null) return false;
-    return uri.host.toLowerCase().contains('youtube.com') &&
-        uri.path.startsWith('/tv');
-  }
-
   @override
   void initState() {
     super.initState();
+    _applyTvDisplay();
     _initServices();
     _initWebView();
+  }
+
+  Future<void> _applyTvDisplay() async {
+    await SystemChrome.setPreferredOrientations([
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   }
 
   void _initServices() {
@@ -113,51 +87,8 @@ class _WebViewScreenState extends State<WebViewScreen> {
     });
   }
 
-  Future<void> _cycleFit() async {
-    setState(() => _fitMode = (_fitMode + 1) % 3);
-    await _applyFit();
-  }
-
-  Future<void> _cycleUA() async {
-    setState(() => _uaMode = (_uaMode + 1) % 3);
-    await _controller.setUserAgent(_currentUA);
-    if (_isYouTubeUrl(_currentUrl)) {
-      if (_uaMode == 0) {
-        await _controller.loadRequest(Uri.parse('https://www.youtube.com/tv'));
-      } else if (_uaMode == 1) {
-        await _controller.loadRequest(Uri.parse('https://www.youtube.com/'));
-      } else {
-        await _controller.loadRequest(Uri.parse('https://m.youtube.com/'));
-      }
-    } else {
-      await _controller.reload();
-    }
-  }
-
-  Future<void> _openSettings() async {
-    try {
-      await _controller.runJavaScript(
-          'if (window.modernUI) { window.modernUI(); }');
-    } catch (_) {}
-  }
-
-  Future<void> _applyFit() async {
-    final css = _fitMode == 0
-        ? 'video{object-fit:contain!important;max-width:100vw!important;max-height:100vh!important;}iframe{object-fit:contain!important;}'
-        : _fitMode == 1
-            ? 'video{object-fit:cover!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;}iframe{width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;object-fit:cover!important;}'
-            : 'video{object-fit:fill!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;}iframe{width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;object-fit:fill!important;}';
-    final js =
-        '(function(){var id="webwrap-fit-style";var old=document.getElementById(id);if(old)old.remove();var s=document.createElement("style");s.id=id;s.innerHTML=${jsonEncode(css)};document.head.appendChild(s);})();';
-    try {
-      await _controller.runJavaScript(js);
-    } catch (_) {}
-  }
-
-  // Patch awal: adblock JSON + spoof UA TV agar YouTube tidak redirect ke m.youtube
-  Future<void> _injectEarlyPatch(String url) async {
-    final uaJson = jsonEncode(_currentUA);
-    final platform = _uaMode == 0 ? 'Linux armv8l' : 'Linux armv8l';
+  Future<void> _injectEarlyPatch() async {
+    final uaJson = jsonEncode(_tvUA);
     final js = '''
 (function(){
   if (!window.__earlyPatch) {
@@ -176,7 +107,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
     };
     try {
       Object.defineProperty(navigator, 'userAgent', { get: function(){ return $uaJson; } });
-      Object.defineProperty(navigator, 'platform', { get: function(){ return '$platform'; } });
+      Object.defineProperty(navigator, 'platform', { get: function(){ return 'Linux armv8l'; } });
       Object.defineProperty(navigator, 'webdriver', { get: function(){ return false; } });
     } catch(e){}
   }
@@ -204,22 +135,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
       onExitCalled: function() {
         if (window.ExitBridgeChannel) window.ExitBridgeChannel.postMessage('exit');
       }
-    };
-  }
-  if (!window.__tubeSendKey) {
-    window.__tubeSendKey = function(key, code, keyCode) {
-      function fire(type) {
-        var ev = new KeyboardEvent(type, { key: key, code: code, bubbles: true, cancelable: true });
-        try {
-          Object.defineProperty(ev, 'keyCode', { get: function(){ return keyCode; } });
-          Object.defineProperty(ev, 'which', { get: function(){ return keyCode; } });
-        } catch(e) {}
-        var active = document.activeElement;
-        var target = (active && active !== document.body) ? active : document;
-        target.dispatchEvent(ev);
-      }
-      fire('keydown');
-      setTimeout(function(){ fire('keyup'); }, 40);
     };
   }
 })();
@@ -255,136 +170,20 @@ class _WebViewScreenState extends State<WebViewScreen> {
     }
   }
 
-  Future<void> _injectGeneralAdBlock() async {
-    const js = r'''
-(function() {
-  if (window.__adBlockActive) return;
-  window.__adBlockActive = true;
-  window.open = function() {
-    return {
-      closed: false, focus: function(){}, blur: function(){},
-      close: function(){ this.closed = true; },
-      location: { href: '', replace: function(){}, assign: function(){} },
-      document: { open: function(){}, write: function(){}, close: function(){} }
-    };
-  };
-  window.alert = function(){};
-  window.confirm = function(){ return false; };
-  setInterval(function() {
-    var sels = ['iframe[src*="doubleclick"]','iframe[src*="exoclick"]','iframe[src*="popunder"]','ins.adsbygoogle','div[id*="google_ads"]'];
-    sels.forEach(function(s){ try{ document.querySelectorAll(s).forEach(function(el){ el.remove(); }); }catch(e){} });
-    try {
-      document.querySelectorAll('iframe').forEach(function(f){
-        var allow = f.getAttribute('allow') || '';
-        if (allow.indexOf('autoplay') === -1) {
-          f.setAttribute('allow', (allow + '; autoplay; encrypted-media; fullscreen; picture-in-picture').trim());
-        }
-      });
-    } catch(e){}
-  }, 1000);
-
-  function getFocusable() {
-    var sel = 'a[href],button,video,[tabindex],[role="button"],[onclick],.btn';
-    return Array.prototype.slice.call(document.querySelectorAll(sel)).filter(function(el){
-      if (el.tagName === 'INPUT') return false;
-      var r = el.getBoundingClientRect();
-      var s = window.getComputedStyle(el);
-      return r.width > 10 && r.height > 10 && s.display != 'none' && s.visibility != 'hidden' && s.opacity != '0';
-    });
-  }
-  window.__tvNav = {
-    move: function(dir) {
-      var list = getFocusable();
-      if (!list.length) return;
-      var cur = document.activeElement;
-      if (!cur || list.indexOf(cur) == -1) { list[0].focus(); return; }
-      var cr = cur.getBoundingClientRect();
-      var cx = cr.left + cr.width / 2, cy = cr.top + cr.height / 2;
-      var best = null, bestScore = 1e9;
-      list.forEach(function(el){
-        if (el == cur) return;
-        var r = el.getBoundingClientRect();
-        var x = r.left + r.width / 2, y = r.top + r.height / 2;
-        var dx = x - cx, dy = y - cy, ok = false;
-        if (dir == 'down' && dy > 10 && Math.abs(dx) < Math.abs(dy) * 2.5) ok = true;
-        if (dir == 'up' && dy < -10 && Math.abs(dx) < Math.abs(dy) * 2.5) ok = true;
-        if (dir == 'right' && dx > 10 && Math.abs(dy) < Math.abs(dx) * 2.5) ok = true;
-        if (dir == 'left' && dx < -10 && Math.abs(dy) < Math.abs(dx) * 2.5) ok = true;
-        if (ok) { var d = Math.sqrt(dx*dx + dy*dy); if (d < bestScore) { bestScore = d; best = el; } }
-      });
-      if (best) best.focus();
-    },
-    select: function() {
-      var el = document.activeElement;
-      if (el && el !== document.body) { try { el.click(); } catch(e){} }
-    },
-    forcePlay: function() {
-      var v = document.querySelector('video');
-      if (!v) return false;
-      var p = v.play();
-      if (p && p.catch) p.catch(function(){ v.muted = true; v.play().catch(function(){}); });
-      return true;
-    },
-    getActiveCenter: function() {
-      var el = document.activeElement;
-      if (!el || el === document.body || el.tagName === 'INPUT') return null;
-      var r = el.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) return null;
-      return {x: r.left + r.width / 2, y: r.top + r.height / 2};
-    }
-  };
-})();
-''';
-    try {
-      await _controller.runJavaScript(js);
-    } catch (_) {}
-  }
-
   Future<void> _injectAll(String url) async {
-    if (_isYouTubeTvUrl(url)) {
+    if (_isYouTubeUrl(url)) {
       await _injectPolyfillsAndUserScript();
-    } else if (_isYouTubeUrl(url)) {
-      await _injectGeneralAdBlock();
-      await _injectPolyfillsAndUserScript();
-    } else {
-      await _injectGeneralAdBlock();
     }
-    await _applyFit();
   }
 
-  Future<void> _sendTvKey(String key, String code, int keyCode) async {
+  Future<void> _sendNativeKey(int keyCode) async {
     try {
-      await _controller.runJavaScript(
-          'window.__tubeSendKey && window.__tubeSendKey("$key","$code",$keyCode);');
-    } catch (_) {}
-  }
-
-  Future<void> _trustedTap() async {
-    try {
-      await _controller.runJavaScript(
-          '(function(){if(window.__tvNav&&window.__tvNav.forcePlay){window.__tvNav.forcePlay();return true;}return false;})();');
-    } catch (_) {}
-    try {
-      final raw = await _controller.runJavaScriptReturningResult(
-          'JSON.stringify(window.__tvNav&&window.__tvNav.getActiveCenter?window.__tvNav.getActiveCenter():null)');
-      var str = raw.toString().trim();
-      if (str.startsWith('"') && str.endsWith('"')) {
-        try { str = jsonDecode(str) as String; } catch (_) {}
-      }
-      if (str.isNotEmpty && str != 'null' && str != '""') {
-        final map = jsonDecode(str) as Map<String, dynamic>;
-        final dpr = MediaQuery.of(context).devicePixelRatio;
-        final size = MediaQuery.of(context).size;
-        final x = ((map['x'] as num).toDouble() * dpr).clamp(0.0, size.width * dpr);
-        final y = ((map['y'] as num).toDouble() * dpr).clamp(0.0, size.height * dpr);
-        await const MethodChannel('com.example.webwrap/native_click')
-            .invokeMethod('tap', {'x': x, 'y': y});
-        return;
-      }
+      final ok = await const MethodChannel('com.example.webwrap/native_click')
+          .invokeMethod('sendKey', {'keyCode': keyCode});
+      if (ok == true) return;
     } catch (e) {
-      debugPrint('Tap: $e');
+      debugPrint('Native key gagal: $e');
     }
-    _controller.runJavaScript('window.__tvNav && window.__tvNav.select();');
   }
 
   Future<bool> _showExitDialog(BuildContext ctx) async {
@@ -429,75 +228,61 @@ class _WebViewScreenState extends State<WebViewScreen> {
     }
     final k = event.logicalKey;
 
+    // Tombol Back remote
     if (k == LogicalKeyboardKey.escape ||
         k == LogicalKeyboardKey.browserBack ||
         k == LogicalKeyboardKey.goBack) {
       _handleExitRequest();
       return KeyEventResult.handled;
     }
-    if (k == LogicalKeyboardKey.keyD) {
-      _cycleUA();
+
+    // DPAD & OK -> KeyEvent Android asli
+    if (k == LogicalKeyboardKey.arrowUp) {
+      _sendNativeKey(19); // KEYCODE_DPAD_UP
       return KeyEventResult.handled;
     }
-    if (k == LogicalKeyboardKey.keyF || k == LogicalKeyboardKey.info) {
-      _cycleFit();
+    if (k == LogicalKeyboardKey.arrowDown) {
+      _sendNativeKey(20); // KEYCODE_DPAD_DOWN
       return KeyEventResult.handled;
     }
-    if (k == LogicalKeyboardKey.keyM || k == LogicalKeyboardKey.contextMenu) {
-      _openSettings();
+    if (k == LogicalKeyboardKey.arrowLeft) {
+      _sendNativeKey(21); // KEYCODE_DPAD_LEFT
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.arrowRight) {
+      _sendNativeKey(22); // KEYCODE_DPAD_RIGHT
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.enter ||
+        k == LogicalKeyboardKey.select ||
+        k == LogicalKeyboardKey.numpadEnter ||
+        k == LogicalKeyboardKey.gameButtonA) {
+      _sendNativeKey(23); // KEYCODE_DPAD_CENTER
       return KeyEventResult.handled;
     }
 
-    if (_isTvMode && _isYouTubeTvUrl(_currentUrl)) {
-      if (k == LogicalKeyboardKey.arrowUp) {
-        _sendTvKey('ArrowUp', 'ArrowUp', 38);
-        return KeyEventResult.handled;
-      }
-      if (k == LogicalKeyboardKey.arrowDown) {
-        _sendTvKey('ArrowDown', 'ArrowDown', 40);
-        return KeyEventResult.handled;
-      }
-      if (k == LogicalKeyboardKey.arrowLeft) {
-        _sendTvKey('ArrowLeft', 'ArrowLeft', 37);
-        return KeyEventResult.handled;
-      }
-      if (k == LogicalKeyboardKey.arrowRight) {
-        _sendTvKey('ArrowRight', 'ArrowRight', 39);
-        return KeyEventResult.handled;
-      }
-      if (k == LogicalKeyboardKey.enter ||
-          k == LogicalKeyboardKey.select ||
-          k == LogicalKeyboardKey.numpadEnter ||
-          k == LogicalKeyboardKey.gameButtonA) {
-        _sendTvKey('Enter', 'Enter', 13);
-        return KeyEventResult.handled;
-      }
-    } else {
-      if (k == LogicalKeyboardKey.arrowUp) {
-        _controller.runJavaScript('window.__tvNav&&window.__tvNav.move("up");');
-        return KeyEventResult.handled;
-      }
-      if (k == LogicalKeyboardKey.arrowDown) {
-        _controller.runJavaScript('window.__tvNav&&window.__tvNav.move("down");');
-        return KeyEventResult.handled;
-      }
-      if (k == LogicalKeyboardKey.arrowLeft) {
-        _controller.runJavaScript('window.__tvNav&&window.__tvNav.move("left");');
-        return KeyEventResult.handled;
-      }
-      if (k == LogicalKeyboardKey.arrowRight) {
-        _controller.runJavaScript('window.__tvNav&&window.__tvNav.move("right");');
-        return KeyEventResult.handled;
-      }
-      if (k == LogicalKeyboardKey.enter ||
-          k == LogicalKeyboardKey.select ||
-          k == LogicalKeyboardKey.numpadEnter ||
-          k == LogicalKeyboardKey.gameButtonA ||
-          k == LogicalKeyboardKey.mediaPlayPause) {
-        _trustedTap();
-        return KeyEventResult.handled;
-      }
+    // Tombol media remote
+    if (k == LogicalKeyboardKey.mediaPlayPause) {
+      _sendNativeKey(85); // KEYCODE_MEDIA_PLAY_PAUSE
+      return KeyEventResult.handled;
     }
+    if (k == LogicalKeyboardKey.mediaPlay) {
+      _sendNativeKey(126); // KEYCODE_MEDIA_PLAY
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.mediaPause) {
+      _sendNativeKey(127); // KEYCODE_MEDIA_PAUSE
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.mediaFastForward) {
+      _sendNativeKey(90); // KEYCODE_MEDIA_FAST_FORWARD
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.mediaRewind) {
+      _sendNativeKey(89); // KEYCODE_MEDIA_REWIND
+      return KeyEventResult.handled;
+    }
+
     return KeyEventResult.ignored;
   }
 
@@ -521,16 +306,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
       if (target == d || target.endsWith('.$d')) return true;
     }
     return false;
-  }
-
-  String _resolveStartUrl(String url) {
-    final uri = Uri.tryParse(url);
-    if (uri != null && uri.host.contains('youtube.com')) {
-      if (_uaMode == 0) return 'https://www.youtube.com/tv';
-      if (_uaMode == 1) return 'https://www.youtube.com/';
-      if (_uaMode == 2) return 'https://m.youtube.com/';
-    }
-    return url;
   }
 
   Future<void> _onNetworkBridgeMessage(String message) async {
@@ -623,7 +398,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
         onPageStarted: (String url) {
           _currentUrl = url;
           _cache.saveLastUrl(url);
-          _injectEarlyPatch(url);
+          _injectEarlyPatch();
         },
         onUrlChange: (UrlChange change) {
           final url = change.url;
@@ -640,7 +415,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
           _updateCanGoBack();
           await _injectAll(url);
           try {
-            _cache.cachePage(url, await _controller.getTitle() ?? 'Pagina');
+            _cache.cachePage(url, await _controller.getTitle() ?? 'TV');
           } catch (_) {}
         },
         onWebResourceError: (WebResourceError error) {
@@ -664,7 +439,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
                   .replaceFirst(RegExp(r'^www\.'), '')
                   .toLowerCase();
               if (!_isAllowedHost(target, base)) {
-                debugPrint('Blocked redirect: ${request.url}');
                 return NavigationDecision.prevent;
               }
             }
@@ -673,9 +447,8 @@ class _WebViewScreenState extends State<WebViewScreen> {
         },
       ));
 
-    await controller.setUserAgent(_currentUA);
-    await controller.loadRequest(
-        Uri.parse(_resolveStartUrl(widget.config.app.websiteUrl)));
+    await controller.setUserAgent(_tvUA);
+    await controller.loadRequest(Uri.parse('https://www.youtube.com/tv'));
 
     if (widget.config.webview.clearCacheOnStart) {
       _cache.clearCache(controller);
@@ -694,40 +467,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
     if (mounted && can != _canGoBack) setState(() => _canGoBack = can);
   }
 
-  void _onDown(PointerDownEvent e) {
-    if (e.position.dx < _edge && _canGoBack) {
-      setState(() {
-        _startPos = e.position;
-        _dragging = false;
-        _dragDist = 0;
-      });
-    }
-  }
-
-  void _onMove(PointerMoveEvent e) {
-    if (_startPos == null || !_canGoBack) return;
-    final dx = e.position.dx - _startPos!.dx;
-    if (dx > 10 && !_dragging) setState(() => _dragging = true);
-    if (_dragging && dx > 0) {
-      setState(
-          () => _dragDist = dx.clamp(0.0, MediaQuery.of(context).size.width));
-    }
-  }
-
-  void _onUp(PointerUpEvent e) {
-    if (_startPos == null) return;
-    final limit = MediaQuery.of(context).size.width * 0.3;
-    if (_canGoBack && _dragging && _dragDist > limit) {
-      _controller.goBack();
-      _updateCanGoBack();
-    }
-    setState(() {
-      _dragging = false;
-      _dragDist = 0;
-      _startPos = null;
-    });
-  }
-
   @override
   void dispose() {
     _focusNode.dispose();
@@ -737,20 +476,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final brightness = MediaQuery.of(context).platformBrightness;
-    final theme = widget.config.theme.getTheme(brightness);
-    SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
-      statusBarColor: theme.statusBarColor,
-      statusBarIconBrightness: theme.statusBarBrightness,
-      statusBarBrightness: theme.statusBarBrightness == Brightness.dark
-          ? Brightness.light
-          : Brightness.dark,
-    ));
-
-    final opacity = _dragging
-        ? 1.0 - (_dragDist / 800.0).clamp(0.0, 0.3).toDouble()
-        : 1.0;
-
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) async {
@@ -758,89 +483,15 @@ class _WebViewScreenState extends State<WebViewScreen> {
         await _handleExitRequest();
       },
       child: Scaffold(
-        backgroundColor: theme.backgroundColor,
-        body: SafeArea(
-          bottom: false,
-          child: Stack(
-            children: [
-              Focus(
-                focusNode: _focusNode,
-                autofocus: true,
-                onKeyEvent: _onKey,
-                child: Listener(
-                  onPointerDown: _onDown,
-                  onPointerMove: _onMove,
-                  onPointerUp: _onUp,
-                  child: Transform.scale(
-                    scale: _dragging ? 1.0 - (_dragDist / 2000.0) : 1.0,
-                    child: Opacity(
-                      opacity: opacity,
-                      child: ExcludeFocus(
-                        child: WebViewWidget(controller: _controller),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              Positioned(
-                left: 12,
-                bottom: 12,
-                child: SafeArea(
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _pillButton(
-                          icon: _uaIcon, label: _uaLabel, onTap: _cycleUA),
-                      const SizedBox(width: 8),
-                      _pillButton(
-                          icon: _fitIcons[_fitMode],
-                          label: _fitLabels[_fitMode],
-                          onTap: _cycleFit),
-                      if (_isYouTubeTvUrl(_currentUrl)) ...[
-                        const SizedBox(width: 8),
-                        _pillButton(
-                            icon: Icons.settings,
-                            label: 'Menu',
-                            onTap: _openSettings),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _pillButton({
-    required IconData icon,
-    required String label,
-    required VoidCallback onTap,
-  }) {
-    return Material(
-      color: Colors.black54,
-      borderRadius: BorderRadius.circular(24),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(24),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, color: Colors.white, size: 20),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
+        backgroundColor: Colors.black,
+        body: SizedBox.expand(
+          child: Focus(
+            focusNode: _focusNode,
+            autofocus: true,
+            onKeyEvent: _onKey,
+            child: ExcludeFocus(
+              child: WebViewWidget(controller: _controller),
+            ),
           ),
         ),
       ),
