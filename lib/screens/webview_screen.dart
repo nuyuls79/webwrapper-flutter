@@ -25,10 +25,11 @@ class _WebViewScreenState extends State<WebViewScreen> {
   late final URLInterceptorService _interceptor;
   final FocusNode _focusNode = FocusNode();
 
+  // UA Fire TV / Android TV stabil (lebih ramah guest mode daripada Cobalt 25)
   static const String _tvUA =
-      'Mozilla/5.0 (Linux; Android 12; Amlogic S905X) AppleWebKit/537.36 (KHTML, like Gecko) Cobalt/25.0.0-gold (Generic/Android) Safari/537.36';
+      'Mozilla/5.0 (Linux; Android 9; AFTMM Build/PS7233) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/70.0.3538.110 Safari/537.36';
   static const String _tvAltUA =
-      'Mozilla/5.0 (PS4; Leanback Shell) Cobalt/24.lts.13.1032728-gold (Sony, PS4, Wired)';
+      'Mozilla/5.0 (Linux; Android 12; Amlogic S905X) AppleWebKit/537.36 (KHTML, like Gecko) Cobalt/25.0.0-gold (Generic/Android) Safari/537.36';
 
   bool? _prevConn;
   bool _canGoBack = false;
@@ -41,6 +42,10 @@ class _WebViewScreenState extends State<WebViewScreen> {
   bool _loadFailed = false;
   Timer? _loadTimer;
   Timer? _autoRetryTimer;
+
+  bool _backBusy = false;
+  DateTime _lastBackAt = DateTime.fromMillisecondsSinceEpoch(0);
+  int _rootBackCount = 0;
 
   bool _isYouTubeUrl(String url) {
     final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
@@ -163,29 +168,107 @@ class _WebViewScreenState extends State<WebViewScreen> {
       Object.defineProperty(navigator, 'platform', { get: function(){ return 'Linux armv8l'; } });
       Object.defineProperty(navigator, 'webdriver', { get: function(){ return false; } });
     } catch(e){}
+
+    // Paksa viewport normal (jangan 4K) agar tombol guest bisa diklik
+    try {
+      var fixViewport = function() {
+        var m = document.querySelector('meta[name="viewport"]');
+        if (!m) {
+          m = document.createElement('meta');
+          m.name = 'viewport';
+          document.head.appendChild(m);
+        }
+        m.setAttribute('content', 'width=device-width, initial-scale=1.0');
+      };
+      fixViewport();
+      setInterval(fixViewport, 1500);
+    } catch(e){}
   }
+
+  if (!window.__guestClick) {
+    window.__guestClick = function() {
+      try {
+        var targets = ['tonton sebagai tamu', 'watch as guest', 'continue as guest', 'masuk sebagai tamu'];
+        var els = document.querySelectorAll('ytlr-button, button, [role="button"], .ytLrButtonLargeShape, a');
+        for (var i = 0; i < els.length; i++) {
+          var t = ((els[i].innerText || '') + ' ' + (els[i].getAttribute('aria-label') || '')).toLowerCase();
+          for (var j = 0; j < targets.length; j++) {
+            if (t.indexOf(targets[j]) !== -1) {
+              els[i].focus();
+              els[i].click();
+              return true;
+            }
+          }
+        }
+        var active = document.activeElement;
+        if (active) { active.click(); return true; }
+      } catch(e){}
+      return false;
+    };
+  }
+
   if (!window.__tvBackState) {
     window.__tvBackState = function() {
       try {
         var hash = location.hash || '';
         var path = location.pathname || '';
+
         var hasVideo = false;
         var vids = document.querySelectorAll('video');
         for (var i = 0; i < vids.length; i++) {
-          var r = vids[i].getBoundingClientRect();
-          var st = window.getComputedStyle(vids[i]);
-          if (r.width > 50 && r.height > 50 && st.display !== 'none' && st.visibility !== 'hidden') {
-            hasVideo = true; break;
+          var v = vids[i];
+          var r = v.getBoundingClientRect();
+          var st = window.getComputedStyle(v);
+          if (r.width > 50 && r.height > 50 &&
+              st.display !== 'none' &&
+              st.visibility !== 'hidden' &&
+              parseFloat(st.opacity || '1') > 0.1) {
+            hasVideo = true;
+            break;
           }
         }
-        var guide = document.querySelector('ytlr-guide, #guide, .ytLrGuide, [role="dialog"], ytlr-popup, ytlr-dialog');
-        var hasGuide = !!guide && guide.getBoundingClientRect().width > 100;
-        var isWatch = hasVideo || /watch|v=/.test(hash);
-        var isDeep = /watch|v=|browse|channel|search|result|playlist|video/.test(hash);
-        var isRoot = !hasVideo && !isDeep;
+
+        var guideSel = 'ytlr-guide, #guide, .ytLrGuide, [role="dialog"], ytlr-popup, ytlr-dialog, ytlr-sheet, ytlr-account-selector, ytlr-profile-selector';
+        var guideEl = null;
+        var candidates = document.querySelectorAll(guideSel);
+        for (var j = 0; j < candidates.length; j++) {
+          var g = candidates[j];
+          var gr = g.getBoundingClientRect();
+          var gs = window.getComputedStyle(g);
+          if (gr.width > 100 && gr.height > 100 &&
+              gs.display !== 'none' &&
+              gs.visibility !== 'hidden' &&
+              parseFloat(gs.opacity || '1') > 0.1) {
+            guideEl = g;
+            break;
+          }
+        }
+
+        var bodyText = (document.body && document.body.innerText) ? document.body.innerText : '';
+        var isLogin = bodyText.indexOf('Selamat datang kembali') !== -1 ||
+                      bodyText.indexOf('Login dengan ponsel') !== -1 ||
+                      bodyText.indexOf('Sign in') !== -1 ||
+                      bodyText.indexOf('Masuk') !== -1 && bodyText.indexOf('Tonton sebagai tamu') !== -1;
+
+        var active = document.activeElement;
+        var activeInGuide = false;
+        if (active && active.closest) {
+          activeInGuide = !!active.closest(guideSel);
+        }
+
+        var hasGuide = (!!guideEl || activeInGuide) && !isLogin;
+        var isProfile = hasGuide;
+
+        var isWatch = hasVideo || /[?&]v=/.test(hash) || path.indexOf('/watch') !== -1;
+
         return JSON.stringify({
-          hash: hash, path: path, hasVideo: hasVideo, hasGuide: hasGuide,
-          isWatch: isWatch, isDeep: isDeep, isRoot: isRoot
+          hash: hash,
+          path: path,
+          hasVideo: hasVideo,
+          hasGuide: hasGuide,
+          isProfile: isProfile,
+          isLogin: isLogin,
+          isWatch: isWatch
         });
       } catch(e) {
         return JSON.stringify({error: '' + e});
@@ -298,6 +381,16 @@ class _WebViewScreenState extends State<WebViewScreen> {
     }
   }
 
+  Future<Map<String, dynamic>> _getBackState() async {
+    try {
+      final raw = await _controller.runJavaScriptReturningResult(
+          'window.__tvBackState ? window.__tvBackState() : "{}"');
+      return _decodeJsMap(raw);
+    } catch (_) {
+      return {};
+    }
+  }
+
   Future<bool> _showExitDialog(BuildContext ctx) async {
     final res = await showDialog<bool>(
       context: ctx,
@@ -334,6 +427,25 @@ class _WebViewScreenState extends State<WebViewScreen> {
     if (ok) SystemNavigator.pop();
   }
 
+  Future<void> _onSystemBack() async {
+    final now = DateTime.now();
+    if (_backBusy) return;
+    if (now.difference(_lastBackAt) < const Duration(milliseconds: 650)) return;
+
+    _lastBackAt = now;
+    _backBusy = true;
+    try {
+      if (_isYouTubeUrl(_currentUrl)) {
+        await _handleTvBack();
+      } else {
+        await _handleExitRequest();
+      }
+    } finally {
+      await Future.delayed(const Duration(milliseconds: 150));
+      _backBusy = false;
+    }
+  }
+
   Future<void> _handleTvBack() async {
     if (await _controller.canGoBack()) {
       await _controller.goBack();
@@ -341,41 +453,58 @@ class _WebViewScreenState extends State<WebViewScreen> {
       return;
     }
 
-    Map<String, dynamic> before = {};
-    try {
-      final raw = await _controller.runJavaScriptReturningResult(
-          'window.__tvBackState ? window.__tvBackState() : "{}"');
-      before = _decodeJsMap(raw);
-    } catch (_) {}
+    final before = await _getBackState();
+    final wasWatch = before['isWatch'] == true || before['hasVideo'] == true;
+    final wasProfile = before['isProfile'] == true || before['hasGuide'] == true;
+    final wasLogin = before['isLogin'] == true;
 
-    await _sendNativeKey(111);
-    await _controller.runJavaScript(
-        'window.__tubeSendKey && window.__tubeSendKey("Escape","Escape",27);');
-    await Future.delayed(const Duration(milliseconds: 350));
-
-    Map<String, dynamic> after = {};
-    try {
-      final raw = await _controller.runJavaScriptReturningResult(
-          'window.__tvBackState ? window.__tvBackState() : "{}"');
-      after = _decodeJsMap(raw);
-    } catch (_) {}
-
-    final beforeWatch = before['isWatch'] == true || before['isDeep'] == true;
-    final afterWatch = after['isWatch'] == true || after['isDeep'] == true;
-    final beforeGuide = before['hasGuide'] == true;
-    final afterGuide = after['hasGuide'] == true;
-    final beforeRoot = before['isRoot'] == true;
-    final afterRoot = after['isRoot'] == true;
-
-    if (beforeWatch || afterWatch) return;
-    if (!beforeGuide && afterGuide) return;
-
-    if (afterGuide || beforeGuide || (beforeRoot && afterRoot)) {
+    if (wasProfile && !wasLogin) {
       if (!mounted) return;
       final ok = await _showExitDialog(context);
       if (ok) SystemNavigator.pop();
       return;
     }
+
+    await _sendNativeKey(111);
+    await Future.delayed(const Duration(milliseconds: 700));
+
+    final after = await _getBackState();
+    final nowWatch = after['isWatch'] == true || after['hasVideo'] == true;
+    final nowProfile = (after['isProfile'] == true || after['hasGuide'] == true) &&
+        after['isLogin'] != true;
+
+    if (wasWatch && nowWatch) {
+      await _controller.runJavaScript(
+          'window.__tubeSendKey && window.__tubeSendKey("Escape","Escape",27);');
+      await Future.delayed(const Duration(milliseconds: 450));
+    }
+
+    if (wasWatch || nowWatch) {
+      _rootBackCount = 0;
+      return;
+    }
+
+    if (nowProfile) {
+      _rootBackCount = 0;
+      return;
+    }
+
+    _rootBackCount++;
+    if (_rootBackCount >= 2) {
+      _rootBackCount = 0;
+      if (!mounted) return;
+      final ok = await _showExitDialog(context);
+      if (ok) SystemNavigator.pop();
+    }
+  }
+
+  Future<void> _tapOk() async {
+    await _sendNativeKey(23);
+    await Future.delayed(const Duration(milliseconds: 150));
+    try {
+      await _controller.runJavaScript(
+          'window.__guestClick && window.__guestClick();');
+    } catch (_) {}
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
@@ -387,11 +516,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
     if (k == LogicalKeyboardKey.escape ||
         k == LogicalKeyboardKey.browserBack ||
         k == LogicalKeyboardKey.goBack) {
-      if (_isYouTubeUrl(_currentUrl)) {
-        _handleTvBack();
-      } else {
-        _handleExitRequest();
-      }
+      _onSystemBack();
       return KeyEventResult.handled;
     }
 
@@ -426,7 +551,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
         k == LogicalKeyboardKey.select ||
         k == LogicalKeyboardKey.numpadEnter ||
         k == LogicalKeyboardKey.gameButtonA) {
-      _sendNativeKey(23);
+      _tapOk();
       return KeyEventResult.handled;
     }
 
@@ -565,6 +690,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
         onProgress: (int progress) {},
         onPageStarted: (String url) {
           _currentUrl = url;
+          _rootBackCount = 0;
           _cache.saveLastUrl(url);
           _injectEarlyPatch();
           if (mounted) {
@@ -579,6 +705,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
           final url = change.url;
           if (url != null) {
             _currentUrl = url;
+            _rootBackCount = 0;
             if (_isYouTubeUrl(url)) {
               _controller.runJavaScript(
                   "window.dispatchEvent(new HashChangeEvent('hashchange'));");
@@ -677,11 +804,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
       canPop: false,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
-        if (_isYouTubeUrl(_currentUrl)) {
-          await _handleTvBack();
-        } else {
-          await _handleExitRequest();
-        }
+        await _onSystemBack();
       },
       child: Scaffold(
         backgroundColor: Colors.black,
