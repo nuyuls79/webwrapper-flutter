@@ -9,7 +9,7 @@ import '../services/connectivity_service.dart';
 import '../services/cache_service.dart';
 import '../services/url_interceptor_service.dart';
 
-/// Fullscreen WebView with gesture navigation
+/// Fullscreen WebView with gesture navigation + TV D-Pad support
 class WebViewScreen extends StatefulWidget {
   final AppConfig config;
 
@@ -28,15 +28,18 @@ class _WebViewScreenState extends State<WebViewScreen> {
   late final CacheService _cacheService;
   late final URLInterceptorService _urlInterceptorService;
 
+  // Focus untuk menangkap tombol remote / D-Pad
+  final FocusNode _focusNode = FocusNode();
+
   // Connectivity tracking
-  bool? _previousConnectionState; // null = non ancora inizializzato
+  bool? _previousConnectionState;
 
   // Gesture navigation state
   bool _canGoBack = false;
   Offset? _startPosition;
   double _dragDistance = 0.0;
   bool _isDragging = false;
-  static const double _edgeThreshold = 20.0; // 20px dal bordo
+  static const double _edgeThreshold = 20.0;
 
   @override
   void initState() {
@@ -53,34 +56,29 @@ class _WebViewScreenState extends State<WebViewScreen> {
       nativeUrlPrefixes: widget.config.nativeUrlHandlers,
     );
 
-    // Listen to connectivity changes
     _connectivityService.initialize();
     _connectivityService.connectionStatus.listen((isConnected) {
       if (!mounted) return;
 
-      // Se è il primo check, salva lo stato senza mostrare toast
       if (_previousConnectionState == null) {
         _previousConnectionState = isConnected;
         return;
       }
 
-      // Mostra toast solo se lo stato è cambiato
       if (_previousConnectionState != isConnected) {
         if (!isConnected) {
-          // Appena andato offline
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: const Text('Sei offline'),
-              duration: const Duration(seconds: 3),
+            const SnackBar(
+              content: Text('Sei offline'),
+              duration: Duration(seconds: 3),
               behavior: SnackBarBehavior.floating,
             ),
           );
         } else {
-          // Connessione ripristinata
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: const Text('Connessione ripristinata'),
-              duration: const Duration(seconds: 2),
+            const SnackBar(
+              content: Text('Connessione ripristinata'),
+              duration: Duration(seconds: 2),
               behavior: SnackBarBehavior.floating,
             ),
           );
@@ -92,19 +90,18 @@ class _WebViewScreenState extends State<WebViewScreen> {
     });
   }
 
-  /// Inject JavaScript untuk memblokir pop-up dan iklan
-  Future<void> _injectAdBlockScript() async {
+  /// Inject JavaScript AdBlock + navigasi D-Pad
+  Future<void> _injectScripts() async {
     const js = r'''
       (function() {
         if (window.__adBlockActive) return;
         window.__adBlockActive = true;
 
-        // 1. Blokir pop-up dan dialog
+        // ================= 1. ADBLOCK =================
         window.open = function() { return null; };
         window.alert = function() {};
         window.confirm = function() { return false; };
 
-        // 2. Blokir klik tautan yang mengarah ke luar domain situs
         document.addEventListener('click', function(e) {
           var el = e.target;
           while (el && el.tagName !== 'A') { el = el.parentElement; }
@@ -122,7 +119,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
           }
         }, true);
 
-        // 3. Bersihkan elemen iklan overlay secara berkala
         setInterval(function() {
           var adSelectors = [
             'iframe[src*="ads"]',
@@ -139,146 +135,237 @@ class _WebViewScreenState extends State<WebViewScreen> {
           adSelectors.forEach(function(sel) {
             try {
               document.querySelectorAll(sel).forEach(function(el) {
-                el.style.display = 'none';
-                el.style.pointerEvents = 'none';
                 el.remove();
               });
             } catch(err) {}
           });
-
-          // Cegah tautan target _blank membuka popup
           try {
             document.querySelectorAll('a[target="_blank"]').forEach(function(a) {
               a.removeAttribute('target');
             });
           } catch(err) {}
         }, 1000);
+
+        // ================= 2. TV / DPAD NAVIGATION =================
+        if (!window.__tvNavReady) {
+          window.__tvNavReady = true;
+
+          // Gaya fokus agar terlihat di TV
+          var style = document.createElement('style');
+          style.innerHTML = `
+            :focus {
+              outline: 3px solid #00e5ff !important;
+              outline-offset: 3px !important;
+              border-radius: 6px !important;
+            }
+          `;
+          document.head.appendChild(style);
+
+          function getFocusable() {
+            var selector = 'a[href], button, input, select, textarea, video, [tabindex], [role="button"], [onclick], .btn';
+            return Array.from(document.querySelectorAll(selector)).filter(function(el) {
+              var rect = el.getBoundingClientRect();
+              var st = window.getComputedStyle(el);
+              return rect.width > 10 && rect.height > 10 &&
+                     st.display !== 'none' &&
+                     st.visibility !== 'hidden' &&
+                     st.opacity !== '0';
+            });
+          }
+
+          function move(dir) {
+            var focusables = getFocusable();
+            if (focusables.length === 0) {
+              if (dir === 'up') window.scrollBy({top: -200, behavior: 'smooth'});
+              if (dir === 'down') window.scrollBy({top: 200, behavior: 'smooth'});
+              if (dir === 'left') window.scrollBy({left: -200, behavior: 'smooth'});
+              if (dir === 'right') window.scrollBy({left: 200, behavior: 'smooth'});
+              return;
+            }
+
+            var current = document.activeElement;
+            if (!current || !focusables.includes(current)) {
+              focusables[0].focus();
+              focusables[0].scrollIntoView({block: 'center', behavior: 'smooth'});
+              return;
+            }
+
+            var cRect = current.getBoundingClientRect();
+            var cx = cRect.left + cRect.width / 2;
+            var cy = cRect.top + cRect.height / 2;
+
+            var best = null;
+            var bestScore = Infinity;
+
+            for (var i = 0; i < focusables.length; i++) {
+              var el = focusables[i];
+              if (el === current) continue;
+              var r = el.getBoundingClientRect();
+              var x = r.left + r.width / 2;
+              var y = r.top + r.height / 2;
+              var dx = x - cx;
+              var dy = y - cy;
+
+              var valid = false;
+              if (dir === 'down' && dy > 10 && Math.abs(dx) < Math.abs(dy) * 2.5) valid = true;
+              if (dir === 'up' && dy < -10 && Math.abs(dx) < Math.abs(dy) * 2.5) valid = true;
+              if (dir === 'right' && dx > 10 && Math.abs(dy) < Math.abs(dx) * 2.5) valid = true;
+              if (dir === 'left' && dx < -10 && Math.abs(dy) < Math.abs(dx) * 2.5) valid = true;
+
+              if (valid) {
+                var score = Math.sqrt(dx * dx + dy * dy);
+                if (score < bestScore) {
+                  bestScore = score;
+                  best = el;
+                }
+              }
+            }
+
+            if (best) {
+              best.focus();
+              best.scrollIntoView({block: 'center', inline: 'center', behavior: 'smooth'});
+            } else {
+              if (dir === 'up') window.scrollBy({top: -200, behavior: 'smooth'});
+              if (dir === 'down') window.scrollBy({top: 200, behavior: 'smooth'});
+              if (dir === 'left') window.scrollBy({left: -200, behavior: 'smooth'});
+              if (dir === 'right') window.scrollBy({left: 200, behavior: 'smooth'});
+            }
+          }
+
+          function select() {
+            var el = document.activeElement;
+            if (!el || el === document.body) {
+              var f = getFocusable();
+              if (f.length > 0) el = f[0];
+            }
+            if (el) {
+              try {
+                el.click();
+              } catch(e) {}
+            }
+          }
+
+          window.__tvNav = { move: move, select: select, getFocusable: getFocusable };
+        }
       })();
     ''';
     try {
       await _webViewController.runJavaScript(js);
     } catch (e) {
-      debugPrint('Gagal menyuntikkan skrip AdBlock: $e');
+      debugPrint('Gagal menyuntikkan skrip: $e');
     }
+  }
+
+  /// Menangani tombol remote / D-Pad
+  KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+
+    final key = event.logicalKey;
+
+    if (key == LogicalKeyboardKey.arrowUp) {
+      _webViewController.runJavaScript('window.__tvNav && window.__tvNav.move("up")');
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowDown) {
+      _webViewController.runJavaScript('window.__tvNav && window.__tvNav.move("down")');
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      _webViewController.runJavaScript('window.__tvNav && window.__tvNav.move("left")');
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowRight) {
+      _webViewController.runJavaScript('window.__tvNav && window.__tvNav.move("right")');
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.select ||
+        key == LogicalKeyboardKey.numpadEnter ||
+        key == LogicalKeyboardKey.gameButtonA) {
+      _webViewController.runJavaScript('window.__tvNav && window.__tvNav.select()');
+      return KeyEventResult.handled;
+    }
+
+    return KeyEventResult.ignored;
   }
 
   /// Initialize WebView
   void _initializeWebView() {
-    // Platform-specific parameters (best practice da documentazione ufficiale)
     late final PlatformWebViewControllerCreationParams params;
 
     if (WebViewPlatform.instance is WebKitWebViewPlatform) {
-      // iOS/macOS specific settings
       params = WebKitWebViewControllerCreationParams(
-        allowsInlineMediaPlayback:
-            widget.config.webview.allowInlineMediaPlayback,
-        mediaTypesRequiringUserAction:
-            widget.config.webview.allowMediaPlayback
-                ? const <PlaybackMediaTypes>{}
-                : {
-                    PlaybackMediaTypes.audio,
-                    PlaybackMediaTypes.video,
-                  },
+        allowsInlineMediaPlayback: widget.config.webview.allowInlineMediaPlayback,
+        mediaTypesRequiringUserAction: widget.config.webview.allowMediaPlayback
+            ? const <PlaybackMediaTypes>{}
+            : {PlaybackMediaTypes.audio, PlaybackMediaTypes.video},
       );
     } else {
       params = const PlatformWebViewControllerCreationParams();
     }
 
-    // Create controller with platform-specific params
     final WebViewController controller =
         WebViewController.fromPlatformCreationParams(params);
 
-    // Platform-specific settings (best practice da documentazione ufficiale)
     if (controller.platform is AndroidWebViewController) {
-      // Enable debugging in debug mode
       AndroidWebViewController.enableDebugging(kDebugMode);
-
-      // Set media playback requirements
       (controller.platform as AndroidWebViewController)
           .setMediaPlaybackRequiresUserGesture(
         !widget.config.webview.allowMediaPlayback,
       );
     }
 
-    // Gestione cookie
     final cookieManager = WebViewCookieManager();
     if (widget.config.webview.clearCookiesOnStart) {
       cookieManager.clearCookies();
     }
-    // I cookie vengono automaticamente salvati e ripristinati tra le sessioni
 
-    // Parse base URL untuk whitelist domain iklan
     final baseUri = Uri.tryParse(widget.config.app.websiteUrl);
 
-    // Configure WebView
     controller
       ..setJavaScriptMode(
         widget.config.webview.enableJavascript
             ? JavaScriptMode.unrestricted
             : JavaScriptMode.disabled,
       )
-      ..setBackgroundColor(Colors.white) // Best practice per performance
+      ..setBackgroundColor(Colors.white)
       ..setNavigationDelegate(
         NavigationDelegate(
-          onProgress: (int progress) {
-            // Progress tracking can be added if needed
-          },
+          onProgress: (int progress) {},
           onPageStarted: (String url) {
             _cacheService.saveLastUrl(url);
           },
           onPageFinished: (String url) async {
             _updateCanGoBack();
+            await _injectScripts();
 
-            // Injeksi skrip anti-iklan setiap halaman selesai dimuat
-            await _injectAdBlockScript();
-
-            // Salva pagina in cache con titolo
             try {
               final title =
                   await _webViewController.getTitle() ?? 'Pagina senza titolo';
               _cacheService.cachePage(url, title);
-            } catch (e) {
-              // Silently fail
-            }
+            } catch (e) {}
           },
           onWebResourceError: (WebResourceError error) {
-            // Filter per mostrare solo errori del frame principale
             if (error.isForMainFrame ?? false) {
-              // Ignora errore -999 (NSURLErrorCancelled) su iOS
-              // Questo errore è normale quando la navigazione viene cancellata
-              if (error.errorCode == -999) {
-                return;
-              }
-
-              debugPrint('''
-WebView Resource Error (Main Frame):
-  Code: ${error.errorCode}
-  Description: ${error.description}
-  Type: ${error.errorType}
-  URL: ${error.url ?? 'unknown'}
-              ''');
+              if (error.errorCode == -999) return;
+              debugPrint('WebView Error: ${error.description}');
             }
           },
           onHttpError: (HttpResponseError error) {
-            debugPrint('''
-HTTP Error:
-  Status Code: ${error.response?.statusCode}
-  URL: ${error.response?.uri}
-              ''');
+            debugPrint('HTTP Error: ${error.response?.statusCode}');
           },
           onNavigationRequest: (NavigationRequest request) {
-            // 1. Intercept native URLs (tel:, mailto:, whatsapp:, dll)
             final nativeDecision =
                 _urlInterceptorService.handleNavigationRequest(request.url);
             if (nativeDecision == NavigationDecision.prevent) {
               return NavigationDecision.prevent;
             }
 
-            // 2. Blokir redirect iklan ke domain luar pada main frame
             if (request.isMainFrame && baseUri != null) {
               final uri = Uri.tryParse(request.url);
-              if (uri != null &&
-                  (uri.scheme == 'http' || uri.scheme == 'https')) {
+              if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
                 final targetHost = uri.host
                     .replaceFirst(RegExp(r'^www\.'), '')
                     .toLowerCase();
@@ -290,6 +377,155 @@ HTTP Error:
                     targetHost.endsWith('.$baseHost');
 
                 if (!isAllowed) {
+                  debugPrint('Bloccato redirect: ${request.url}');
+                  return NavigationDecision.prevent;
+                }
+              }
+            }
+
+            return nativeDecision;
+          },
+        ),
+      )
+      ..loadRequest(Uri.parse(widget.config.app.websiteUrl));
+
+    if (widget.config.webview.userAgent != null) {
+      controller.setUserAgent(widget.config.webview.userAgent);
+    }
+
+    if (widget.config.webview.clearCacheOnStart) {
+      _cacheService.clearCache(controller);
+    } else {
+      _cacheService.enableWebViewCache(controller);
+    }
+
+    _webViewController = controller;
+
+    // Fokus awal untuk remote / keyboard
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusNode.requestFocus();
+    });
+  }
+
+  Future<void> _updateCanGoBack() async {
+    final canGoBack = await _webViewController.canGoBack();
+    if (mounted && canGoBack != _canGoBack) {
+      setState(() {
+        _canGoBack = canGoBack;
+      });
+    }
+  }
+
+  Future<bool> _handleBackNavigation() async {
+    if (await _webViewController.canGoBack()) {
+      await _webViewController.goBack();
+      _updateCanGoBack();
+      return false;
+    }
+    return true;
+  }
+
+  void _handlePointerDown(PointerDownEvent event) {
+    if (event.position.dx < _edgeThreshold && _canGoBack) {
+      setState(() {
+        _startPosition = event.position;
+        _isDragging = false;
+        _dragDistance = 0.0;
+      });
+    }
+  }
+
+  void _handlePointerMove(PointerMoveEvent event) {
+    if (_startPosition == null || !_canGoBack) return;
+    final dx = event.position.dx - _startPosition!.dx;
+
+    if (dx > 10 && !_isDragging) {
+      setState(() => _isDragging = true);
+    }
+
+    if (_isDragging && dx > 0) {
+      setState(() {
+        _dragDistance = dx.clamp(0.0, MediaQuery.of(context).size.width);
+      });
+    }
+  }
+
+  void _handlePointerUp(PointerUpEvent event) {
+    if (_startPosition == null) return;
+    final threshold = MediaQuery.of(context).size.width * 0.3;
+
+    if (_canGoBack && _isDragging && _dragDistance > threshold) {
+      _handleBackNavigation();
+    }
+
+    setState(() {
+      _isDragging = false;
+      _dragDistance = 0.0;
+      _startPosition = null;
+    });
+  }
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    _connectivityService.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final currentBrightness = MediaQuery.of(context).platformBrightness;
+    final currentTheme = widget.config.theme.getTheme(currentBrightness);
+
+    SystemChrome.setSystemUIOverlayStyle(
+      SystemUiOverlayStyle(
+        statusBarColor: currentTheme.statusBarColor,
+        statusBarIconBrightness: currentTheme.statusBarBrightness,
+        statusBarBrightness: currentTheme.statusBarBrightness == Brightness.dark
+            ? Brightness.light
+            : Brightness.dark,
+      ),
+    );
+
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop) return;
+        final shouldPop = await _handleBackNavigation();
+        if (shouldPop && context.mounted) {
+          Navigator.of(context).pop();
+        }
+      },
+      child: Scaffold(
+        backgroundColor: currentTheme.backgroundColor,
+        body: SafeArea(
+          bottom: false,
+          child: Focus(
+            focusNode: _focusNode,
+            autofocus: true,
+            onKeyEvent: _onKeyEvent,
+            child: Listener(
+              onPointerDown: _handlePointerDown,
+              onPointerMove: _handlePointerMove,
+              onPointerUp: _handlePointerUp,
+              child: Transform.scale(
+                scale: _isDragging ? 1 - (_dragDistance / 2000) : 1.0,
+                child: Opacity(
+                  opacity: _isDragging
+                      ? 1 - (_dragDistance / 800).clamp(0, 0.3)
+                      : 1.0,
+                  child: ExcludeFocus(
+                    child: WebViewWidget(controller: _webViewController),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}  if (!isAllowed) {
                   debugPrint('Bloccato redirect esterno/iklan: ${request.url}');
                   return NavigationDecision.prevent;
                 }
