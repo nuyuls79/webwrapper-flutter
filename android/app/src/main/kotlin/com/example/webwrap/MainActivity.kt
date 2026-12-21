@@ -2,7 +2,6 @@ package com.example.webwrap
 
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -30,9 +29,8 @@ class MainActivity : FlutterActivity() {
 
     private fun dispatchKeyToWebView(keyCode: Int): Boolean {
         val webView = findWebView(window.decorView)
-        val downTime = SystemClock.uptimeMillis()
-        val down = KeyEvent(downTime, downTime, KeyEvent.ACTION_DOWN, keyCode)
-        val up = KeyEvent(downTime, downTime + 40, KeyEvent.ACTION_UP, keyCode)
+        val down = KeyEvent(KeyEvent.ACTION_DOWN, keyCode)
+        val up = KeyEvent(KeyEvent.ACTION_UP, keyCode)
 
         if (webView != null) {
             webView.requestFocus()
