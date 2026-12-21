@@ -6,7 +6,7 @@ app:
   name: "WebWrap Demo"
 
   # The main website URL to load
-  website_url: "https://flutter.dev"
+  website_url: "https://cinevar.cc/"
 
   # App description
   description: "A Flutter app that wraps a website"
