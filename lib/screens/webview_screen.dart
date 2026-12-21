@@ -25,8 +25,11 @@ class _WebViewScreenState extends State<WebViewScreen> {
   late final URLInterceptorService _interceptor;
   final FocusNode _focusNode = FocusNode();
 
+  // UA utama Fire TV: Perangkat tetap AmazonAFTMM / PlayStation 7333
   static const String _tvUA =
       'Mozilla/5.0 (Linux; Android 9; AFTMM Build/PS7233) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/70.0.3538.110 Safari/537.36';
+
+  // UA cadangan jika retry
   static const String _tvAltUA =
       'Mozilla/5.0 (Linux; Android 12; Amlogic S905X) AppleWebKit/537.36 (KHTML, like Gecko) Cobalt/25.0.0-gold (Generic/Android) Safari/537.36';
 
@@ -42,11 +45,11 @@ class _WebViewScreenState extends State<WebViewScreen> {
   Timer? _loadTimer;
   Timer? _autoRetryTimer;
 
-  // ==== Kalibrasi jeda Back (standar/tengah) ====
-  static const int _bounceMs = 140; // duplikat 1 tekanan fisik
-  static const int _fastGapMs = 520; // gap <= 520ms dianggap cepat
-  static const int _slowGapMs = 900; // gap >= 900ms dianggap normal/lambat
-  static const int _burstWindowMs = 1500; // rentang total 3x cepat
+  // Kalibrasi jeda Back standar
+  static const int _bounceMs = 140;
+  static const int _fastGapMs = 520;
+  static const int _slowGapMs = 900;
+  static const int _burstWindowMs = 1500;
 
   DateTime _lastBackAt = DateTime.fromMillisecondsSinceEpoch(0);
   final List<DateTime> _fastHits = [];
@@ -54,6 +57,9 @@ class _WebViewScreenState extends State<WebViewScreen> {
   bool _backExecuting = false;
   bool _exitDialogOpen = false;
   int _rootBackCount = 0;
+
+  // Debounce OK/Enter agar tidak double (a -> aa)
+  DateTime _lastOkAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   bool _isYouTubeUrl(String url) {
     final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
@@ -191,26 +197,78 @@ class _WebViewScreenState extends State<WebViewScreen> {
     } catch(e){}
   }
 
-  if (!window.__guestClick) {
-    window.__guestClick = function() {
+  // ==== Latar hitam polos & sembunyikan splash abu-abu YouTube TV ====
+  if (!window.__blackBgInstalled) {
+    window.__blackBgInstalled = true;
+    var installBlackCss = function() {
       try {
-        var targets = ['tonton sebagai tamu', 'watch as guest', 'continue as guest', 'masuk sebagai tamu'];
-        var els = document.querySelectorAll('ytlr-button, button, [role="button"], .ytLrButtonLargeShape, a');
+        var existing = document.getElementById('webwrap-black-bg');
+        if (existing) return;
+        var st = document.createElement('style');
+        st.id = 'webwrap-black-bg';
+        st.innerHTML = `
+          html, body, ytlr-app, #app, ytlr-main, ytlr-app-content {
+            background-color: #000000 !important;
+            background-image: none !important;
+          }
+          ytlr-splash-screen,
+          ytlr-app-loading-screen,
+          ytlr-logo-loading-screen,
+          ytlr-boot-screen,
+          ytlr-loading-screen,
+          .ytLrSplashScreen,
+          .ytLrLoadingScreen,
+          .ytLrBootScreen,
+          [class*="SplashScreen"],
+          [class*="LoadingScreen"],
+          [id*="splash-screen"],
+          [id*="loading-screen"] {
+            display: none !important;
+            visibility: hidden !important;
+            opacity: 0 !important;
+            background: #000000 !important;
+          }
+        `;
+        (document.head || document.documentElement).appendChild(st);
+      } catch(e){}
+    };
+    installBlackCss();
+    setInterval(installBlackCss, 1200);
+  }
+
+  // ==== Spoof tampilan "Versi" saja, Perangkat tetap Fire TV ====
+  if (!window.__versionSpoofInstalled) {
+    window.__versionSpoofInstalled = true;
+    var VERSION_PREFIX = '25 (Amlogic, S905X, Android TV)/';
+    var VERSION_RE = /^web_[0-9]{8}_[0-9]{2}_RC[0-9]+$/i;
+
+    function patchVersionText() {
+      try {
+        var walker = document.createTreeWalker(
+          document.body, NodeFilter.SHOW_TEXT, null, false
+        );
+        var node;
+        while ((node = walker.nextNode())) {
+          var t = (node.nodeValue || '').trim();
+          if (VERSION_RE.test(t)) {
+            node.nodeValue = VERSION_PREFIX + t;
+          }
+        }
+        var els = document.querySelectorAll('span, div, p, ytlr-settings-value, ytlr-about-version');
         for (var i = 0; i < els.length; i++) {
-          var t = ((els[i].innerText || '') + ' ' + (els[i].getAttribute('aria-label') || '')).toLowerCase();
-          for (var j = 0; j < targets.length; j++) {
-            if (t.indexOf(targets[j]) !== -1) {
-              els[i].focus();
-              els[i].click();
-              return true;
+          var el = els[i];
+          if (el.children.length === 0) {
+            var it = (el.innerText || '').trim();
+            if (VERSION_RE.test(it)) {
+              el.innerText = VERSION_PREFIX + it;
             }
           }
         }
-        var active = document.activeElement;
-        if (active) { active.click(); return true; }
-      } catch(e){}
-      return false;
-    };
+      } catch(e) {}
+    }
+
+    setInterval(patchVersionText, 1200);
+    setTimeout(patchVersionText, 500);
   }
 
   if (!window.__tvBackState) {
@@ -449,28 +507,25 @@ class _WebViewScreenState extends State<WebViewScreen> {
     await _showExitDialogSafe();
   }
 
-  // ==== Logika jeda Back (standar/tengah) ====
   void _onSystemBack() {
     if (_exitDialogOpen) return;
     final now = DateTime.now();
     final gap = now.difference(_lastBackAt).inMilliseconds;
 
-    // Duplikat 1 tekanan fisik (Focus + PopScope)
     if (gap < _bounceMs) return;
     _lastBackAt = now;
 
-    // Jika gap <= _fastGapMs -> hitung sebagai burst cepat
     if (gap <= _fastGapMs) {
       _fastHits.add(now);
+    } else if (gap >= _slowGapMs) {
+      _fastHits.clear();
     } else {
       _fastHits.clear();
     }
 
-    // Buang jejak lama di luar jendela burst
     _fastHits.removeWhere((t) =>
         now.difference(t) > const Duration(milliseconds: _burstWindowMs));
 
-    // 3x cepat dalam jendela -> dialog keluar
     if (_fastHits.length >= 3) {
       _fastHits.clear();
       _pendingBackTimer?.cancel();
@@ -479,7 +534,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
       return;
     }
 
-    // Tunda eksekusi Back normal sedikit (180ms) agar tidak terasa nyangkut
     _pendingBackTimer?.cancel();
     _pendingBackTimer = Timer(const Duration(milliseconds: 180), () async {
       _pendingBackTimer = null;
@@ -548,19 +602,17 @@ class _WebViewScreenState extends State<WebViewScreen> {
     }
   }
 
+  // OK/Enter: hanya native key sekali, tanpa JS click ganda
   Future<void> _tapOk() async {
+    final now = DateTime.now();
+    if (now.difference(_lastOkAt) < const Duration(milliseconds: 260)) {
+      return;
+    }
+    _lastOkAt = now;
     await _sendNativeKey(23);
-    await Future.delayed(const Duration(milliseconds: 150));
-    try {
-      await _controller.runJavaScript(
-          'window.__guestClick && window.__guestClick();');
-    } catch (_) {}
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
-      return KeyEventResult.ignored;
-    }
     final k = event.logicalKey;
 
     if (k == LogicalKeyboardKey.escape ||
@@ -571,59 +623,67 @@ class _WebViewScreenState extends State<WebViewScreen> {
     }
 
     if (_loadFailed) {
-      if (k == LogicalKeyboardKey.enter ||
-          k == LogicalKeyboardKey.select ||
-          k == LogicalKeyboardKey.numpadEnter ||
-          k == LogicalKeyboardKey.gameButtonA) {
+      if (event is KeyDownEvent &&
+          (k == LogicalKeyboardKey.enter ||
+              k == LogicalKeyboardKey.select ||
+              k == LogicalKeyboardKey.numpadEnter ||
+              k == LogicalKeyboardKey.gameButtonA)) {
         _retryLoad();
         return KeyEventResult.handled;
       }
       return KeyEventResult.handled;
     }
 
-    if (k == LogicalKeyboardKey.arrowUp) {
-      _sendNativeKey(19);
-      return KeyEventResult.handled;
-    }
-    if (k == LogicalKeyboardKey.arrowDown) {
-      _sendNativeKey(20);
-      return KeyEventResult.handled;
-    }
-    if (k == LogicalKeyboardKey.arrowLeft) {
-      _sendNativeKey(21);
-      return KeyEventResult.handled;
-    }
-    if (k == LogicalKeyboardKey.arrowRight) {
-      _sendNativeKey(22);
-      return KeyEventResult.handled;
-    }
-    if (k == LogicalKeyboardKey.enter ||
-        k == LogicalKeyboardKey.select ||
-        k == LogicalKeyboardKey.numpadEnter ||
-        k == LogicalKeyboardKey.gameButtonA) {
-      _tapOk();
-      return KeyEventResult.handled;
+    // Arah: boleh KeyDown + KeyRepeat agar gerak cepat halus
+    if (event is KeyDownEvent || event is KeyRepeatEvent) {
+      if (k == LogicalKeyboardKey.arrowUp) {
+        _sendNativeKey(19);
+        return KeyEventResult.handled;
+      }
+      if (k == LogicalKeyboardKey.arrowDown) {
+        _sendNativeKey(20);
+        return KeyEventResult.handled;
+      }
+      if (k == LogicalKeyboardKey.arrowLeft) {
+        _sendNativeKey(21);
+        return KeyEventResult.handled;
+      }
+      if (k == LogicalKeyboardKey.arrowRight) {
+        _sendNativeKey(22);
+        return KeyEventResult.handled;
+      }
     }
 
-    if (k == LogicalKeyboardKey.mediaPlayPause) {
-      _sendNativeKey(85);
-      return KeyEventResult.handled;
-    }
-    if (k == LogicalKeyboardKey.mediaPlay) {
-      _sendNativeKey(126);
-      return KeyEventResult.handled;
-    }
-    if (k == LogicalKeyboardKey.mediaPause) {
-      _sendNativeKey(127);
-      return KeyEventResult.handled;
-    }
-    if (k == LogicalKeyboardKey.mediaFastForward) {
-      _sendNativeKey(90);
-      return KeyEventResult.handled;
-    }
-    if (k == LogicalKeyboardKey.mediaRewind) {
-      _sendNativeKey(89);
-      return KeyEventResult.handled;
+    // OK/Enter hanya pada KeyDownEvent (bukan repeat) -> tidak double saat mengetik
+    if (event is KeyDownEvent) {
+      if (k == LogicalKeyboardKey.enter ||
+          k == LogicalKeyboardKey.select ||
+          k == LogicalKeyboardKey.numpadEnter ||
+          k == LogicalKeyboardKey.gameButtonA) {
+        _tapOk();
+        return KeyEventResult.handled;
+      }
+
+      if (k == LogicalKeyboardKey.mediaPlayPause) {
+        _sendNativeKey(85);
+        return KeyEventResult.handled;
+      }
+      if (k == LogicalKeyboardKey.mediaPlay) {
+        _sendNativeKey(126);
+        return KeyEventResult.handled;
+      }
+      if (k == LogicalKeyboardKey.mediaPause) {
+        _sendNativeKey(127);
+        return KeyEventResult.handled;
+      }
+      if (k == LogicalKeyboardKey.mediaFastForward) {
+        _sendNativeKey(90);
+        return KeyEventResult.handled;
+      }
+      if (k == LogicalKeyboardKey.mediaRewind) {
+        _sendNativeKey(89);
+        return KeyEventResult.handled;
+      }
     }
 
     return KeyEventResult.ignored;
@@ -872,24 +932,10 @@ class _WebViewScreenState extends State<WebViewScreen> {
                 ),
               ),
             ),
+            // Loading: hitam polos/blank (bukan logo abu-abu)
             if (_loading)
               const Positioned.fill(
-                child: ColoredBox(
-                  color: Colors.black,
-                  child: Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        CircularProgressIndicator(color: Colors.redAccent),
-                        SizedBox(height: 16),
-                        Text(
-                          'Memuat YouTube TV...',
-                          style: TextStyle(color: Colors.white, fontSize: 16),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+                child: ColoredBox(color: Colors.black),
               ),
             if (_loadFailed)
               Positioned.fill(
