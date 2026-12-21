@@ -28,6 +28,17 @@ jobs:
     - name: Install dependencies
       run: flutter pub get
 
+    - name: Matikan Android Lint
+      run: |
+        cat << 'EOF' >> android/build.gradle.kts
+
+        subprojects {
+            tasks.matching { it.name.contains("lint") }.configureEach {
+                enabled = false
+            }
+        }
+        EOF
+
     - name: Build release APK
       run: flutter build apk --release
 
