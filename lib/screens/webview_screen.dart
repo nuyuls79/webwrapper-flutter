@@ -24,15 +24,15 @@ class _WebViewScreenState extends State<WebViewScreen> {
   late final URLInterceptorService _interceptor;
   final FocusNode _focusNode = FocusNode();
 
+  // UA Cobalt 25 Android TV (seperti TVHTML5 / Amlogic S905X)
   static const String _tvUA =
-      'Mozilla/5.0 (Linux; Android 12; BRAVIA 4K GB ATV3 Build/SG1A.220624.014) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+      'Mozilla/5.0 (Linux; Android 12; Amlogic S905X) AppleWebKit/537.36 (KHTML, like Gecko) Cobalt/25.0.0-gold (Generic/Android) Safari/537.36';
   static const String _desktopUA =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
   static const String _mobileUA =
       'Mozilla/5.0 (Linux; Android 13; itel P55) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
 
-  // 0 = TV (default), 1 = Desktop, 2 = HP
-  int _uaMode = 0;
+  int _uaMode = 0; // 0 = TV (Cobalt), 1 = Desktop, 2 = HP
   bool? _prevConn;
   bool _canGoBack = false;
   Offset? _startPos;
@@ -124,8 +124,10 @@ class _WebViewScreenState extends State<WebViewScreen> {
     if (_isYouTubeUrl(_currentUrl)) {
       if (_uaMode == 0) {
         await _controller.loadRequest(Uri.parse('https://www.youtube.com/tv'));
-      } else {
+      } else if (_uaMode == 1) {
         await _controller.loadRequest(Uri.parse('https://www.youtube.com/'));
+      } else {
+        await _controller.loadRequest(Uri.parse('https://m.youtube.com/'));
       }
     } else {
       await _controller.reload();
@@ -152,23 +154,32 @@ class _WebViewScreenState extends State<WebViewScreen> {
     } catch (_) {}
   }
 
-  Future<void> _injectEarlyAdPatch() async {
-    const js = r'''
+  // Patch awal: adblock JSON + spoof UA TV agar YouTube tidak redirect ke m.youtube
+  Future<void> _injectEarlyPatch(String url) async {
+    final uaJson = jsonEncode(_currentUA);
+    final platform = _uaMode == 0 ? 'Linux armv8l' : 'Linux armv8l';
+    final js = '''
 (function(){
-  if (window.__earlyAdPatch) return;
-  window.__earlyAdPatch = true;
-  var orig = JSON.parse;
-  JSON.parse = function() {
-    var r = orig.apply(this, arguments);
+  if (!window.__earlyPatch) {
+    window.__earlyPatch = true;
+    var orig = JSON.parse;
+    JSON.parse = function() {
+      var r = orig.apply(this, arguments);
+      try {
+        if (r) {
+          if (r.adPlacements) r.adPlacements = [];
+          if (r.playerAds) r.playerAds = false;
+          if (r.adSlots) r.adSlots = [];
+        }
+      } catch(e){}
+      return r;
+    };
     try {
-      if (r) {
-        if (r.adPlacements) r.adPlacements = [];
-        if (r.playerAds) r.playerAds = false;
-        if (r.adSlots) r.adSlots = [];
-      }
+      Object.defineProperty(navigator, 'userAgent', { get: function(){ return $uaJson; } });
+      Object.defineProperty(navigator, 'platform', { get: function(){ return '$platform'; } });
+      Object.defineProperty(navigator, 'webdriver', { get: function(){ return false; } });
     } catch(e){}
-    return r;
-  };
+  }
 })();
 ''';
     try {
@@ -501,6 +512,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
       'googleusercontent.com',
       'accounts.google.com',
       'consent.youtube.com',
+      'ytimg.com',
     ];
     if (baseHost != null && (target == baseHost || target.endsWith('.$baseHost'))) {
       return true;
@@ -516,6 +528,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
     if (uri != null && uri.host.contains('youtube.com')) {
       if (_uaMode == 0) return 'https://www.youtube.com/tv';
       if (_uaMode == 1) return 'https://www.youtube.com/';
+      if (_uaMode == 2) return 'https://m.youtube.com/';
     }
     return url;
   }
@@ -610,7 +623,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
         onPageStarted: (String url) {
           _currentUrl = url;
           _cache.saveLastUrl(url);
-          if (_isYouTubeUrl(url)) _injectEarlyAdPatch();
+          _injectEarlyPatch(url);
         },
         onUrlChange: (UrlChange change) {
           final url = change.url;
@@ -660,7 +673,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
         },
       ));
 
-    // Penting: setUserAgent ditunggu dulu sebelum loadRequest
     await controller.setUserAgent(_currentUA);
     await controller.loadRequest(
         Uri.parse(_resolveStartUrl(widget.config.app.websiteUrl)));
@@ -770,7 +782,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
                   ),
                 ),
               ),
-              // Tombol dipindah ke kiri bawah agar tidak menutupi ikon YouTube
               Positioned(
                 left: 12,
                 bottom: 12,
