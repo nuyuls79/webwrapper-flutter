@@ -92,6 +92,76 @@ class _WebViewScreenState extends State<WebViewScreen> {
     });
   }
 
+  /// Inject JavaScript untuk memblokir pop-up dan iklan
+  Future<void> _injectAdBlockScript() async {
+    const js = r'''
+      (function() {
+        if (window.__adBlockActive) return;
+        window.__adBlockActive = true;
+
+        // 1. Blokir pop-up dan dialog
+        window.open = function() { return null; };
+        window.alert = function() {};
+        window.confirm = function() { return false; };
+
+        // 2. Blokir klik tautan yang mengarah ke luar domain situs
+        document.addEventListener('click', function(e) {
+          var el = e.target;
+          while (el && el.tagName !== 'A') { el = el.parentElement; }
+          if (el && el.href) {
+            try {
+              var url = new URL(el.href, window.location.href);
+              if (url.protocol === 'http:' || url.protocol === 'https:') {
+                if (!url.hostname.includes('cinevar.cc')) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  return false;
+                }
+              }
+            } catch(err) {}
+          }
+        }, true);
+
+        // 3. Bersihkan elemen iklan overlay secara berkala
+        setInterval(function() {
+          var adSelectors = [
+            'iframe[src*="ads"]',
+            'iframe[src*="adservice"]',
+            'iframe[src*="doubleclick"]',
+            'iframe[src*="exoclick"]',
+            'iframe[src*="propeller"]',
+            'iframe[src*="popunder"]',
+            'ins.adsbygoogle',
+            'div[id*="google_ads"]',
+            'div[class*="ad-overlay"]',
+            'div[class*="popunder"]'
+          ];
+          adSelectors.forEach(function(sel) {
+            try {
+              document.querySelectorAll(sel).forEach(function(el) {
+                el.style.display = 'none';
+                el.style.pointerEvents = 'none';
+                el.remove();
+              });
+            } catch(err) {}
+          });
+
+          // Cegah tautan target _blank membuka popup
+          try {
+            document.querySelectorAll('a[target="_blank"]').forEach(function(a) {
+              a.removeAttribute('target');
+            });
+          } catch(err) {}
+        }, 1000);
+      })();
+    ''';
+    try {
+      await _webViewController.runJavaScript(js);
+    } catch (e) {
+      debugPrint('Gagal menyuntikkan skrip AdBlock: $e');
+    }
+  }
+
   /// Initialize WebView
   void _initializeWebView() {
     // Platform-specific parameters (best practice da documentazione ufficiale)
@@ -137,6 +207,9 @@ class _WebViewScreenState extends State<WebViewScreen> {
     }
     // I cookie vengono automaticamente salvati e ripristinati tra le sessioni
 
+    // Parse base URL untuk whitelist domain iklan
+    final baseUri = Uri.tryParse(widget.config.app.websiteUrl);
+
     // Configure WebView
     controller
       ..setJavaScriptMode(
@@ -155,6 +228,9 @@ class _WebViewScreenState extends State<WebViewScreen> {
           },
           onPageFinished: (String url) async {
             _updateCanGoBack();
+
+            // Injeksi skrip anti-iklan setiap halaman selesai dimuat
+            await _injectAdBlockScript();
 
             // Salva pagina in cache con titolo
             try {
@@ -191,8 +267,36 @@ HTTP Error:
               ''');
           },
           onNavigationRequest: (NavigationRequest request) {
-            // Intercept native URLs
-            return _urlInterceptorService.handleNavigationRequest(request.url);
+            // 1. Intercept native URLs (tel:, mailto:, whatsapp:, dll)
+            final nativeDecision =
+                _urlInterceptorService.handleNavigationRequest(request.url);
+            if (nativeDecision == NavigationDecision.prevent) {
+              return NavigationDecision.prevent;
+            }
+
+            // 2. Blokir redirect iklan ke domain luar pada main frame
+            if (request.isMainFrame && baseUri != null) {
+              final uri = Uri.tryParse(request.url);
+              if (uri != null &&
+                  (uri.scheme == 'http' || uri.scheme == 'https')) {
+                final targetHost = uri.host
+                    .replaceFirst(RegExp(r'^www\.'), '')
+                    .toLowerCase();
+                final baseHost = baseUri.host
+                    .replaceFirst(RegExp(r'^www\.'), '')
+                    .toLowerCase();
+
+                final isAllowed = targetHost == baseHost ||
+                    targetHost.endsWith('.$baseHost');
+
+                if (!isAllowed) {
+                  debugPrint('Bloccato redirect esterno/iklan: ${request.url}');
+                  return NavigationDecision.prevent;
+                }
+              }
+            }
+
+            return nativeDecision;
           },
         ),
       )
@@ -329,7 +433,9 @@ HTTP Error:
             child: Transform.scale(
               scale: _isDragging ? 1 - (_dragDistance / 2000) : 1.0,
               child: Opacity(
-                opacity: _isDragging ? 1 - (_dragDistance / 800).clamp(0, 0.3) : 1.0,
+                opacity: _isDragging
+                    ? 1 - (_dragDistance / 800).clamp(0, 0.3)
+                    : 1.0,
                 child: WebViewWidget(controller: _webViewController),
               ),
             ),
