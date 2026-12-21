@@ -1,0 +1,20 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+
+class SponsorBlockService {
+  static const _base = 'https://sponsor.ajay.app/api/skipSegments';
+
+  Future<List<List<double>>> getSegments(String videoId) async {
+    final url = Uri.parse(
+      '$_base?videoID=$videoId&categories=%5B%22sponsor%22,%22selfpromo%22,%22interaction%22%5D',
+    );
+    final res = await http.get(url);
+    if (res.statusCode != 200) return [];
+
+    final list = jsonDecode(res.body) as List;
+    return list.map((e) {
+      final seg = e['segment'] as List;
+      return [(seg[0] as num).toDouble(), (seg[1] as num).toDouble()];
+    }).toList();
+  }
+}
