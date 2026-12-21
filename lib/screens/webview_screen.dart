@@ -512,7 +512,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
       final url = map['url'] as String;
       final videoID = map['videoID'] as String?;
       final client = HttpClient();
-      var payload = {'segments': <dynamic>[]};
+      Map<String, dynamic> payload = {'segments': <dynamic>[]};
       try {
         final req = await client.getUrl(Uri.parse(url));
         final resp = await req.close();
@@ -582,13 +582,13 @@ class _WebViewScreenState extends State<WebViewScreen> {
       ..setUserAgent(_currentUA)
       ..addJavaScriptChannel(
         'NetworkBridgeChannel',
-        onMessageReceived: (JavascriptMessage msg) {
+        onMessageReceived: (JavaScriptMessage msg) {
           _onNetworkBridgeMessage(msg.message);
         },
       )
       ..addJavaScriptChannel(
         'ExitBridgeChannel',
-        onMessageReceived: (JavascriptMessage msg) {
+        onMessageReceived: (JavaScriptMessage msg) {
           if (msg.message == 'exit') _handleExitRequest();
         },
       )
