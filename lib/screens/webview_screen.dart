@@ -150,7 +150,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
         if (!window.__tvNavReady) {
           window.__tvNavReady = true;
 
-          // Gaya fokus agar terlihat di TV
           var style = document.createElement('style');
           style.innerHTML = `
             :focus {
@@ -184,7 +183,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
             }
 
             var current = document.activeElement;
-            if (!current || !focusables.includes(current)) {
+            if (!current || focusables.indexOf(current) === -1) {
               focusables[0].focus();
               focusables[0].scrollIntoView({block: 'center', behavior: 'smooth'});
               return;
@@ -245,7 +244,11 @@ class _WebViewScreenState extends State<WebViewScreen> {
             }
           }
 
-          window.__tvNav = { move: move, select: select, getFocusable: getFocusable };
+          window.__tvNav = {
+            move: move,
+            select: select,
+            getFocusable: getFocusable
+          };
         }
       })();
     ''';
@@ -265,26 +268,31 @@ class _WebViewScreenState extends State<WebViewScreen> {
     final key = event.logicalKey;
 
     if (key == LogicalKeyboardKey.arrowUp) {
-      _webViewController.runJavaScript('window.__tvNav && window.__tvNav.move("up")');
+      _webViewController.runJavaScript(
+          'window.__tvNav && window.__tvNav.move("up");');
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowDown) {
-      _webViewController.runJavaScript('window.__tvNav && window.__tvNav.move("down")');
+      _webViewController.runJavaScript(
+          'window.__tvNav && window.__tvNav.move("down");');
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowLeft) {
-      _webViewController.runJavaScript('window.__tvNav && window.__tvNav.move("left")');
+      _webViewController.runJavaScript(
+          'window.__tvNav && window.__tvNav.move("left");');
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowRight) {
-      _webViewController.runJavaScript('window.__tvNav && window.__tvNav.move("right")');
+      _webViewController.runJavaScript(
+          'window.__tvNav && window.__tvNav.move("right");');
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.select ||
         key == LogicalKeyboardKey.numpadEnter ||
         key == LogicalKeyboardKey.gameButtonA) {
-      _webViewController.runJavaScript('window.__tvNav && window.__tvNav.select()');
+      _webViewController.runJavaScript(
+          'window.__tvNav && window.__tvNav.select();');
       return KeyEventResult.handled;
     }
 
@@ -297,10 +305,15 @@ class _WebViewScreenState extends State<WebViewScreen> {
 
     if (WebViewPlatform.instance is WebKitWebViewPlatform) {
       params = WebKitWebViewControllerCreationParams(
-        allowsInlineMediaPlayback: widget.config.webview.allowInlineMediaPlayback,
-        mediaTypesRequiringUserAction: widget.config.webview.allowMediaPlayback
-            ? const <PlaybackMediaTypes>{}
-            : {PlaybackMediaTypes.audio, PlaybackMediaTypes.video},
+        allowsInlineMediaPlayback:
+            widget.config.webview.allowInlineMediaPlayback,
+        mediaTypesRequiringUserAction:
+            widget.config.webview.allowMediaPlayback
+                ? const <PlaybackMediaTypes>{}
+                : {
+                    PlaybackMediaTypes.audio,
+                    PlaybackMediaTypes.video,
+                  },
       );
     } else {
       params = const PlatformWebViewControllerCreationParams();
@@ -345,7 +358,9 @@ class _WebViewScreenState extends State<WebViewScreen> {
               final title =
                   await _webViewController.getTitle() ?? 'Pagina senza titolo';
               _cacheService.cachePage(url, title);
-            } catch (e) {}
+            } catch (e) {
+              // Silently fail
+            }
           },
           onWebResourceError: (WebResourceError error) {
             if (error.isForMainFrame ?? false) {
@@ -357,15 +372,18 @@ class _WebViewScreenState extends State<WebViewScreen> {
             debugPrint('HTTP Error: ${error.response?.statusCode}');
           },
           onNavigationRequest: (NavigationRequest request) {
+            // 1. Intercept native URLs (tel:, mailto:, whatsapp:, dll)
             final nativeDecision =
                 _urlInterceptorService.handleNavigationRequest(request.url);
             if (nativeDecision == NavigationDecision.prevent) {
               return NavigationDecision.prevent;
             }
 
+            // 2. Blokir redirect iklan ke domain luar pada main frame
             if (request.isMainFrame && baseUri != null) {
               final uri = Uri.tryParse(request.url);
-              if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+              if (uri != null &&
+                  (uri.scheme == 'http' || uri.scheme == 'https')) {
                 final targetHost = uri.host
                     .replaceFirst(RegExp(r'^www\.'), '')
                     .toLowerCase();
@@ -401,12 +419,12 @@ class _WebViewScreenState extends State<WebViewScreen> {
 
     _webViewController = controller;
 
-    // Fokus awal untuk remote / keyboard
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _focusNode.requestFocus();
     });
   }
 
+  /// Update can go back state
   Future<void> _updateCanGoBack() async {
     final canGoBack = await _webViewController.canGoBack();
     if (mounted && canGoBack != _canGoBack) {
@@ -416,6 +434,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
     }
   }
 
+  /// Handle back navigation
   Future<bool> _handleBackNavigation() async {
     if (await _webViewController.canGoBack()) {
       await _webViewController.goBack();
@@ -425,6 +444,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
     return true;
   }
 
+  /// Handle pointer down event
   void _handlePointerDown(PointerDownEvent event) {
     if (event.position.dx < _edgeThreshold && _canGoBack) {
       setState(() {
@@ -435,12 +455,16 @@ class _WebViewScreenState extends State<WebViewScreen> {
     }
   }
 
+  /// Handle pointer move event
   void _handlePointerMove(PointerMoveEvent event) {
     if (_startPosition == null || !_canGoBack) return;
+
     final dx = event.position.dx - _startPosition!.dx;
 
     if (dx > 10 && !_isDragging) {
-      setState(() => _isDragging = true);
+      setState(() {
+        _isDragging = true;
+      });
     }
 
     if (_isDragging && dx > 0) {
@@ -450,8 +474,10 @@ class _WebViewScreenState extends State<WebViewScreen> {
     }
   }
 
+  /// Handle pointer up event
   void _handlePointerUp(PointerUpEvent event) {
     if (_startPosition == null) return;
+
     final threshold = MediaQuery.of(context).size.width * 0.3;
 
     if (_canGoBack && _isDragging && _dragDistance > threshold) {
@@ -487,6 +513,10 @@ class _WebViewScreenState extends State<WebViewScreen> {
       ),
     );
 
+    final double dragOpacity = _isDragging
+        ? 1.0 - (_dragDistance / 800.0).clamp(0.0, 0.3).toDouble()
+        : 1.0;
+
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) async {
@@ -509,170 +539,13 @@ class _WebViewScreenState extends State<WebViewScreen> {
               onPointerMove: _handlePointerMove,
               onPointerUp: _handlePointerUp,
               child: Transform.scale(
-                scale: _isDragging ? 1 - (_dragDistance / 2000) : 1.0,
+                scale: _isDragging ? 1.0 - (_dragDistance / 2000.0) : 1.0,
                 child: Opacity(
-                  opacity: _isDragging
-                      ? 1 - (_dragDistance / 800).clamp(0, 0.3)
-                      : 1.0,
+                  opacity: dragOpacity,
                   child: ExcludeFocus(
                     child: WebViewWidget(controller: _webViewController),
                   ),
                 ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}  if (!isAllowed) {
-                  debugPrint('Bloccato redirect esterno/iklan: ${request.url}');
-                  return NavigationDecision.prevent;
-                }
-              }
-            }
-
-            return nativeDecision;
-          },
-        ),
-      )
-      ..loadRequest(Uri.parse(widget.config.app.websiteUrl));
-
-    // Set user agent if specified
-    if (widget.config.webview.userAgent != null) {
-      controller.setUserAgent(widget.config.webview.userAgent);
-    }
-
-    // Clear cache if configured (sconsigliato per offline mode)
-    if (widget.config.webview.clearCacheOnStart) {
-      _cacheService.clearCache(controller);
-    } else {
-      // Abilita caching per offline mode
-      _cacheService.enableWebViewCache(controller);
-    }
-
-    _webViewController = controller;
-  }
-
-  /// Update can go back state
-  Future<void> _updateCanGoBack() async {
-    final canGoBack = await _webViewController.canGoBack();
-    if (mounted && canGoBack != _canGoBack) {
-      setState(() {
-        _canGoBack = canGoBack;
-      });
-    }
-  }
-
-  /// Handle back navigation
-  Future<bool> _handleBackNavigation() async {
-    if (await _webViewController.canGoBack()) {
-      await _webViewController.goBack();
-      _updateCanGoBack();
-      return false;
-    }
-    return true;
-  }
-
-  /// Handle pointer down event
-  void _handlePointerDown(PointerDownEvent event) {
-    // Swipe da sinistra = indietro
-    if (event.position.dx < _edgeThreshold && _canGoBack) {
-      setState(() {
-        _startPosition = event.position;
-        _isDragging = false;
-        _dragDistance = 0.0;
-      });
-    }
-  }
-
-  /// Handle pointer move event
-  void _handlePointerMove(PointerMoveEvent event) {
-    if (_startPosition == null || !_canGoBack) return;
-
-    final dx = event.position.dx - _startPosition!.dx;
-
-    // Swipe verso destra
-    if (dx > 10 && !_isDragging) {
-      setState(() {
-        _isDragging = true;
-      });
-    }
-
-    if (_isDragging && dx > 0) {
-      setState(() {
-        _dragDistance = dx.clamp(0.0, MediaQuery.of(context).size.width);
-      });
-    }
-  }
-
-  /// Handle pointer up event
-  void _handlePointerUp(PointerUpEvent event) {
-    if (_startPosition == null) return;
-
-    final threshold = MediaQuery.of(context).size.width * 0.3;
-
-    if (_canGoBack && _isDragging && _dragDistance > threshold) {
-      _handleBackNavigation();
-    }
-
-    setState(() {
-      _isDragging = false;
-      _dragDistance = 0.0;
-      _startPosition = null;
-    });
-  }
-
-  @override
-  void dispose() {
-    _connectivityService.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // Get current brightness (for system theme mode)
-    final currentBrightness = MediaQuery.of(context).platformBrightness;
-
-    // Get theme based on current brightness
-    final currentTheme = widget.config.theme.getTheme(currentBrightness);
-
-    // Set system UI overlay style
-    SystemChrome.setSystemUIOverlayStyle(
-      SystemUiOverlayStyle(
-        statusBarColor: currentTheme.statusBarColor,
-        statusBarIconBrightness: currentTheme.statusBarBrightness,
-        statusBarBrightness: currentTheme.statusBarBrightness == Brightness.dark
-            ? Brightness.light
-            : Brightness.dark,
-      ),
-    );
-
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, result) async {
-        if (didPop) return;
-        final shouldPop = await _handleBackNavigation();
-        if (shouldPop && context.mounted) {
-          Navigator.of(context).pop();
-        }
-      },
-      child: Scaffold(
-        backgroundColor: currentTheme.backgroundColor,
-        body: SafeArea(
-          bottom: false, // Rimuove padding bianco in basso
-          child: Listener(
-            // iOS-style horizontal swipe to go back - NON blocca touch della WebView
-            onPointerDown: _handlePointerDown,
-            onPointerMove: _handlePointerMove,
-            onPointerUp: _handlePointerUp,
-            child: Transform.scale(
-              scale: _isDragging ? 1 - (_dragDistance / 2000) : 1.0,
-              child: Opacity(
-                opacity: _isDragging
-                    ? 1 - (_dragDistance / 800).clamp(0, 0.3)
-                    : 1.0,
-                child: WebViewWidget(controller: _webViewController),
               ),
             ),
           ),
