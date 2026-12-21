@@ -240,7 +240,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
   if (!window.__versionSpoofInstalled) {
     window.__versionSpoofInstalled = true;
     var VERSION_PREFIX = '25 (Amlogic, S905X, Android TV)/';
-    var VERSION_RE = /^web_[0-9]{8}_[0-9]{2}_RC[0-9]+$/i;
+    var VERSION_RE = /^web_[0-9]{8}_[0-9]{2}_RC[0-9]+\$/i;
 
     function patchVersionText() {
       try {
@@ -634,7 +634,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
       return KeyEventResult.handled;
     }
 
-    // Arah: boleh KeyDown + KeyRepeat agar gerak cepat halus
     if (event is KeyDownEvent || event is KeyRepeatEvent) {
       if (k == LogicalKeyboardKey.arrowUp) {
         _sendNativeKey(19);
@@ -654,7 +653,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
       }
     }
 
-    // OK/Enter hanya pada KeyDownEvent (bukan repeat) -> tidak double saat mengetik
     if (event is KeyDownEvent) {
       if (k == LogicalKeyboardKey.enter ||
           k == LogicalKeyboardKey.select ||
@@ -932,7 +930,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
                 ),
               ),
             ),
-            // Loading: hitam polos/blank (bukan logo abu-abu)
             if (_loading)
               const Positioned.fill(
                 child: ColoredBox(color: Colors.black),
