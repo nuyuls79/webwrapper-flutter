@@ -6,7 +6,7 @@ app:
   name: "WebWrap Demo"
 
   # The main website URL to load
-  website_url: "https://www.youtube.com/"
+  website_url: "https://www.youtube.com/tv"
 
   # App description
   description: "A Flutter app that wraps a website"
