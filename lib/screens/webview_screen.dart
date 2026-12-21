@@ -31,7 +31,8 @@ class _WebViewScreenState extends State<WebViewScreen> {
   static const String _mobileUA =
       'Mozilla/5.0 (Linux; Android 13; itel P55) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
 
-  int _uaMode = 0; // 0 = TV, 1 = Desktop, 2 = HP
+  // 0 = TV (default), 1 = Desktop, 2 = HP
+  int _uaMode = 0;
   bool? _prevConn;
   bool _canGoBack = false;
   Offset? _startPos;
@@ -63,6 +64,13 @@ class _WebViewScreenState extends State<WebViewScreen> {
   bool _isYouTubeUrl(String url) {
     final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
     return host.endsWith('youtube.com') || host == 'youtu.be';
+  }
+
+  bool _isYouTubeTvUrl(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null) return false;
+    return uri.host.toLowerCase().contains('youtube.com') &&
+        uri.path.startsWith('/tv');
   }
 
   @override
@@ -113,8 +121,12 @@ class _WebViewScreenState extends State<WebViewScreen> {
   Future<void> _cycleUA() async {
     setState(() => _uaMode = (_uaMode + 1) % 3);
     await _controller.setUserAgent(_currentUA);
-    if (_uaMode == 0 && _isYouTubeUrl(_currentUrl)) {
-      await _controller.loadRequest(Uri.parse('https://www.youtube.com/tv'));
+    if (_isYouTubeUrl(_currentUrl)) {
+      if (_uaMode == 0) {
+        await _controller.loadRequest(Uri.parse('https://www.youtube.com/tv'));
+      } else {
+        await _controller.loadRequest(Uri.parse('https://www.youtube.com/'));
+      }
     } else {
       await _controller.reload();
     }
@@ -318,7 +330,10 @@ class _WebViewScreenState extends State<WebViewScreen> {
   }
 
   Future<void> _injectAll(String url) async {
-    if (_isYouTubeUrl(url)) {
+    if (_isYouTubeTvUrl(url)) {
+      await _injectPolyfillsAndUserScript();
+    } else if (_isYouTubeUrl(url)) {
+      await _injectGeneralAdBlock();
       await _injectPolyfillsAndUserScript();
     } else {
       await _injectGeneralAdBlock();
@@ -422,7 +437,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
       return KeyEventResult.handled;
     }
 
-    if (_isTvMode && _isYouTubeUrl(_currentUrl)) {
+    if (_isTvMode && _isYouTubeTvUrl(_currentUrl)) {
       if (k == LogicalKeyboardKey.arrowUp) {
         _sendTvKey('ArrowUp', 'ArrowUp', 38);
         return KeyEventResult.handled;
@@ -484,6 +499,8 @@ class _WebViewScreenState extends State<WebViewScreen> {
       'gstatic.com',
       'google.com',
       'googleusercontent.com',
+      'accounts.google.com',
+      'consent.youtube.com',
     ];
     if (baseHost != null && (target == baseHost || target.endsWith('.$baseHost'))) {
       return true;
@@ -495,13 +512,10 @@ class _WebViewScreenState extends State<WebViewScreen> {
   }
 
   String _resolveStartUrl(String url) {
-    if (_uaMode == 0) {
-      final uri = Uri.tryParse(url);
-      if (uri != null &&
-          uri.host.contains('youtube.com') &&
-          (uri.path == '/' || uri.path.isEmpty)) {
-        return 'https://www.youtube.com/tv';
-      }
+    final uri = Uri.tryParse(url);
+    if (uri != null && uri.host.contains('youtube.com')) {
+      if (_uaMode == 0) return 'https://www.youtube.com/tv';
+      if (_uaMode == 1) return 'https://www.youtube.com/';
     }
     return url;
   }
@@ -544,7 +558,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
     }
   }
 
-  void _initWebView() {
+  Future<void> _initWebView() async {
     late final PlatformWebViewControllerCreationParams params;
     if (WebViewPlatform.instance is WebKitWebViewPlatform) {
       params = WebKitWebViewControllerCreationParams(
@@ -569,7 +583,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
     }
 
     if (widget.config.webview.clearCookiesOnStart) {
-      WebViewCookieManager().clearCookies();
+      await WebViewCookieManager().clearCookies();
     }
 
     final baseUri = Uri.tryParse(widget.config.app.websiteUrl);
@@ -579,7 +593,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
           ? JavaScriptMode.unrestricted
           : JavaScriptMode.disabled)
       ..setBackgroundColor(Colors.black)
-      ..setUserAgent(_currentUA)
       ..addJavaScriptChannel(
         'NetworkBridgeChannel',
         onMessageReceived: (JavaScriptMessage msg) {
@@ -645,8 +658,12 @@ class _WebViewScreenState extends State<WebViewScreen> {
           }
           return native;
         },
-      ))
-      ..loadRequest(Uri.parse(_resolveStartUrl(widget.config.app.websiteUrl)));
+      ));
+
+    // Penting: setUserAgent ditunggu dulu sebelum loadRequest
+    await controller.setUserAgent(_currentUA);
+    await controller.loadRequest(
+        Uri.parse(_resolveStartUrl(widget.config.app.websiteUrl)));
 
     if (widget.config.webview.clearCacheOnStart) {
       _cache.clearCache(controller);
@@ -753,9 +770,10 @@ class _WebViewScreenState extends State<WebViewScreen> {
                   ),
                 ),
               ),
+              // Tombol dipindah ke kiri bawah agar tidak menutupi ikon YouTube
               Positioned(
-                top: 12,
-                right: 12,
+                left: 12,
+                bottom: 12,
                 child: SafeArea(
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -767,7 +785,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
                           icon: _fitIcons[_fitMode],
                           label: _fitLabels[_fitMode],
                           onTap: _cycleFit),
-                      if (_isYouTubeUrl(_currentUrl)) ...[
+                      if (_isYouTubeTvUrl(_currentUrl)) ...[
                         const SizedBox(width: 8),
                         _pillButton(
                             icon: Icons.settings,
