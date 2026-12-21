@@ -28,44 +28,6 @@ jobs:
     - name: Install dependencies
       run: flutter pub get
 
-    # Langkah baru: Menyuntikkan JavaScript AdBlock
-    - name: Inject AdBlock JavaScript
-      run: |
-        python3 - << 'EOF'
-        import re
-
-        path = 'lib/screens/webview_screen.dart'
-        with open(path, 'r') as f:
-            content = f.read()
-
-        adblock_js = """
-            _webViewController.runJavaScript('''
-        (function() {
-            const adSelectors = [
-                '.ad', '.ads', '.advertisement', '.ad-container',
-                'iframe[src*="ads"]', 'div[id*="ad"]',
-                'ins.adsbygoogle', '[id^="google_ads"]',
-                '[class*="ad-banner"]', '[class*="sponsored"]'
-            ];
-            adSelectors.forEach(sel => {
-                document.querySelectorAll(sel).forEach(el => el.remove());
-            });
-            window.open = function() { return null; };
-        })();
-        ''');
-        """
-
-        # Sisipkan setelah baris onPageFinished
-        marker = 'onPageFinished: (String url) async {'
-        if marker in content:
-            content = content.replace(marker, marker + '\n' + adblock_js)
-            with open(path, 'w') as f:
-                f.write(content)
-            print('AdBlock JavaScript berhasil disuntikkan.')
-        else:
-            print('Peringatan: Penanda onPageFinished tidak ditemukan.')
-        EOF
-
     - name: Matikan Android Lint
       run: |
         cat << 'EOF' >> android/build.gradle.kts
