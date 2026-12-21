@@ -36,7 +36,7 @@ class MainActivity : FlutterActivity() {
                 keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
 
         if (isOkKey) {
-            if (now - lastOkTime < 250L) return true
+            if (now - lastOkTime < 400L) return true
             lastOkTime = now
         }
 
@@ -44,13 +44,10 @@ class MainActivity : FlutterActivity() {
         val down = KeyEvent(KeyEvent.ACTION_DOWN, keyCode)
         webView.dispatchKeyEvent(down)
 
-        // OK/Enter: JANGAN kirim ACTION_UP agar Chromium tidak menambah synthetic click (2x)
-        if (!isOkKey) {
-            Handler(Looper.getMainLooper()).postDelayed({
-                val up = KeyEvent(KeyEvent.ACTION_UP, keyCode)
-                webView.dispatchKeyEvent(up)
-            }, 35)
-        }
+        Handler(Looper.getMainLooper()).postDelayed({
+            val up = KeyEvent(KeyEvent.ACTION_UP, keyCode)
+            webView.dispatchKeyEvent(up)
+        }, 60)
 
         return true
     }
