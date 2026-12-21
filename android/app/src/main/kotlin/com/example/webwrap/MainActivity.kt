@@ -12,6 +12,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private val CHANNEL = "com.example.webwrap/native_click"
+    private var lastOkTime = 0L
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -28,23 +29,29 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun dispatchKeyToWebView(keyCode: Int): Boolean {
-        val webView = findWebView(window.decorView)
-        val down = KeyEvent(KeyEvent.ACTION_DOWN, keyCode)
-        val up = KeyEvent(KeyEvent.ACTION_UP, keyCode)
+        val now = System.currentTimeMillis()
 
-        if (webView != null) {
-            webView.requestFocus()
-            webView.dispatchKeyEvent(down)
-            Handler(Looper.getMainLooper()).postDelayed({
-                webView.dispatchKeyEvent(up)
-            }, 35)
-            return true
+        val isOkKey = keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                keyCode == KeyEvent.KEYCODE_ENTER ||
+                keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+
+        if (isOkKey) {
+            if (now - lastOkTime < 250L) return true
+            lastOkTime = now
         }
 
-        dispatchKeyEvent(down)
-        Handler(Looper.getMainLooper()).postDelayed({
-            dispatchKeyEvent(up)
-        }, 35)
+        val webView = findWebView(window.decorView) ?: return false
+        val down = KeyEvent(KeyEvent.ACTION_DOWN, keyCode)
+        webView.dispatchKeyEvent(down)
+
+        // OK/Enter: JANGAN kirim ACTION_UP agar Chromium tidak menambah synthetic click (2x)
+        if (!isOkKey) {
+            Handler(Looper.getMainLooper()).postDelayed({
+                val up = KeyEvent(KeyEvent.ACTION_UP, keyCode)
+                webView.dispatchKeyEvent(up)
+            }, 35)
+        }
+
         return true
     }
 
