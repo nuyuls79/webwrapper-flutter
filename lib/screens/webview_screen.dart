@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -24,6 +25,14 @@ class _WebViewScreenState extends State<WebViewScreen> {
   late final URLInterceptorService _interceptor;
   final FocusNode _focusNode = FocusNode();
 
+  static const String _tvUA =
+      'Mozilla/5.0 (Linux; Android 12; BRAVIA 4K GB ATV3 Build/SG1A.220624.014) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+  static const String _desktopUA =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+  static const String _mobileUA =
+      'Mozilla/5.0 (Linux; Android 13; itel P55) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
+
+  int _uaMode = 0; // 0 = TV, 1 = Desktop, 2 = HP
   bool? _prevConn;
   bool _canGoBack = false;
   Offset? _startPos;
@@ -33,7 +42,25 @@ class _WebViewScreenState extends State<WebViewScreen> {
 
   int _fitMode = 0;
   static const List<String> _fitLabels = ['Fit', 'Penuh', 'Stretch'];
-  static const List<IconData> _fitIcons = [Icons.fit_screen, Icons.fullscreen, Icons.aspect_ratio];
+  static const List<IconData> _fitIcons = [
+    Icons.fit_screen,
+    Icons.fullscreen,
+    Icons.aspect_ratio,
+  ];
+
+  bool _sponsorEnabled = true;
+  String? _lastVideoId;
+  List<List<double>> _lastSegments = [];
+
+  String get _currentUA =>
+      _uaMode == 0 ? _tvUA : (_uaMode == 1 ? _desktopUA : _mobileUA);
+
+  String get _uaLabel =>
+      _uaMode == 0 ? 'TV' : (_uaMode == 1 ? 'Desktop' : 'HP');
+
+  IconData get _uaIcon => _uaMode == 0
+      ? Icons.tv
+      : (_uaMode == 1 ? Icons.desktop_windows : Icons.phone_android);
 
   @override
   void initState() {
@@ -45,16 +72,29 @@ class _WebViewScreenState extends State<WebViewScreen> {
   void _initServices() {
     _connectivity = ConnectivityService();
     _cache = CacheService();
-    _interceptor = URLInterceptorService(nativeUrlPrefixes: widget.config.nativeUrlHandlers);
+    _interceptor = URLInterceptorService(
+      nativeUrlPrefixes: widget.config.nativeUrlHandlers,
+    );
     _connectivity.initialize();
     _connectivity.connectionStatus.listen((connected) {
       if (!mounted) return;
-      if (_prevConn == null) { _prevConn = connected; return; }
+      if (_prevConn == null) {
+        _prevConn = connected;
+        return;
+      }
       if (_prevConn != connected) {
         if (!connected) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Sei offline'), duration: Duration(seconds: 3), behavior: SnackBarBehavior.floating));
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Sei offline'),
+            duration: Duration(seconds: 3),
+            behavior: SnackBarBehavior.floating,
+          ));
         } else {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Connessione ripristinata'), duration: Duration(seconds: 2), behavior: SnackBarBehavior.floating));
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Connessione ripristinata'),
+            duration: Duration(seconds: 2),
+            behavior: SnackBarBehavior.floating,
+          ));
           _controller.reload();
         }
         _prevConn = connected;
@@ -67,14 +107,92 @@ class _WebViewScreenState extends State<WebViewScreen> {
     await _applyFit();
   }
 
+  Future<void> _cycleUA() async {
+    setState(() => _uaMode = (_uaMode + 1) % 3);
+    await _controller.setUserAgent(_currentUA);
+    if (_uaMode == 0) {
+      await _controller.loadRequest(Uri.parse('https://www.youtube.com/tv'));
+    } else {
+      await _controller.reload();
+    }
+  }
+
+  Future<void> _toggleSponsor() async {
+    setState(() => _sponsorEnabled = !_sponsorEnabled);
+    try {
+      await _controller.runJavaScript(
+          'window.__sponsorSkip && window.__sponsorSkip.setEnabled($_sponsorEnabled);');
+    } catch (_) {}
+  }
+
+  String? _extractYouTubeId(String url) {
+    try {
+      final uri = Uri.parse(url);
+      final host = uri.host.toLowerCase();
+      if (host.endsWith('youtube.com')) {
+        if (uri.path == '/watch') return uri.queryParameters['v'];
+        if (uri.path.startsWith('/shorts/') && uri.pathSegments.length > 1) {
+          return uri.pathSegments[1];
+        }
+        if (uri.path.startsWith('/embed/') && uri.pathSegments.length > 1) {
+          return uri.pathSegments[1];
+        }
+      } else if (host == 'youtu.be') {
+        return uri.pathSegments.isNotEmpty ? uri.pathSegments.first : null;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<List<List<double>>> _fetchSponsorSegments(String videoId) async {
+    final client = HttpClient();
+    try {
+      final uri = Uri.parse(
+          'https://sponsor.ajay.app/api/skipSegments?videoID=$videoId&categories=%5B%22sponsor%22%2C%22selfpromo%22%2C%22interaction%22%5D');
+      final req = await client.getUrl(uri);
+      final resp = await req.close();
+      if (resp.statusCode != 200) return [];
+      final body = await resp.transform(utf8.decoder).join();
+      final list = jsonDecode(body) as List;
+      return list.map((e) {
+        final seg = e['segment'] as List;
+        return [(seg[0] as num).toDouble(), (seg[1] as num).toDouble()];
+      }).toList();
+    } catch (_) {
+      return [];
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<void> _handleYouTubeUrl(String? url) async {
+    if (url == null) return;
+    final id = _extractYouTubeId(url);
+    if (id == null) return;
+    if (id != _lastVideoId) {
+      _lastVideoId = id;
+      _lastSegments = await _fetchSponsorSegments(id);
+      debugPrint('SponsorBlock [$id]: ${_lastSegments.length} segmen');
+    }
+    try {
+      await _controller.runJavaScript(
+          'window.__sponsorSkip && window.__sponsorSkip.setSegments(${jsonEncode(_lastSegments)});');
+      await _controller.runJavaScript(
+          'window.__sponsorSkip && window.__sponsorSkip.setEnabled($_sponsorEnabled);');
+    } catch (_) {}
+  }
+
   Future<void> _applyFit() async {
     final css = _fitMode == 0
         ? 'video{object-fit:contain!important;max-width:100vw!important;max-height:100vh!important;}iframe{object-fit:contain!important;}'
         : _fitMode == 1
             ? 'video{object-fit:cover!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;}iframe{width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;object-fit:cover!important;}.player,.video-player,.jwplayer,.video-js,#player,#video-player{width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;}'
             : 'video{object-fit:fill!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;}iframe{width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;object-fit:fill!important;}.player,.video-player,.jwplayer,.video-js,#player,#video-player{width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;}';
-    final js = '(function(){var id="webwrap-fit-style";var old=document.getElementById(id);if(old)old.remove();var s=document.createElement("style");s.id=id;s.innerHTML=${jsonEncode(css)};document.head.appendChild(s);})();';
-    try { await _controller.runJavaScript(js); } catch (_) {}
+    final js =
+        '(function(){var id="webwrap-fit-style";var old=document.getElementById(id);if(old)old.remove();var s=document.createElement("style");s.id=id;s.innerHTML=${jsonEncode(css)};document.head.appendChild(s);})();';
+    try {
+      await _controller.runJavaScript(js);
+    } catch (_) {}
   }
 
   Future<void> _injectAll() async {
@@ -142,13 +260,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
           if (p2 && p2.then) p2.then(function(){ setTimeout(function(){ video.muted = false; }, 300); }).catch(function(){});
         });
       }
-      setTimeout(function(){
-        if (!video.paused) {
-          document.querySelectorAll('.vds-poster,.vds-play-button,.poster,.player-overlay').forEach(function(el){
-            el.style.pointerEvents = 'none'; el.style.opacity = '0'; el.style.visibility = 'hidden';
-          });
-        }
-      }, 600);
       return true;
     }
     var playBtn = document.querySelector('button.vds-play-button,button[aria-label*="Play" i],[data-testid="play-button"],.play-button,.vjs-big-play-button,.jw-display-icon-display,button[title*="Play" i]');
@@ -207,98 +318,263 @@ class _WebViewScreenState extends State<WebViewScreen> {
   }
 
   window.__tvNav = { move: move, select: select, forcePlay: forcePlay, getFocusable: getFocusable, getActiveCenter: getActiveCenter };
+
+  if (!window.__sponsorSkip) {
+    window.__sponsorSkip = {
+      enabled: true,
+      segments: [],
+      setSegments: function(s) { this.segments = s || []; },
+      setEnabled: function(e) { this.enabled = !!e; }
+    };
+    setInterval(function() {
+      if (!window.__sponsorSkip.enabled) return;
+      var segs = window.__sponsorSkip.segments;
+      if (!segs || !segs.length) return;
+      var v = document.querySelector('video');
+      if (!v) return;
+      var t = v.currentTime;
+      for (var i = 0; i < segs.length; i++) {
+        var s = segs[i];
+        if (t >= s[0] && t < s[1]) { v.currentTime = s[1]; break; }
+      }
+    }, 300);
+  }
 })();
 ''';
-    try { await _controller.runJavaScript(js); await _applyFit(); } catch (e) { debugPrint('Inject: $e'); }
+    try {
+      await _controller.runJavaScript(js);
+      await _applyFit();
+    } catch (e) {
+      debugPrint('Inject: $e');
+    }
   }
 
   Future<void> _trustedTap() async {
-    try { await _controller.runJavaScript('(function(){if(window.__tvNav&&window.__tvNav.forcePlay){window.__tvNav.forcePlay();return true;}return false;})();'); } catch (_) {}
     try {
-      final raw = await _controller.runJavaScriptReturningResult('JSON.stringify(window.__tvNav&&window.__tvNav.getActiveCenter?window.__tvNav.getActiveCenter():null)');
+      await _controller.runJavaScript(
+          '(function(){if(window.__tvNav&&window.__tvNav.forcePlay){window.__tvNav.forcePlay();return true;}return false;})();');
+    } catch (_) {}
+    try {
+      final raw = await _controller.runJavaScriptReturningResult(
+          'JSON.stringify(window.__tvNav&&window.__tvNav.getActiveCenter?window.__tvNav.getActiveCenter():null)');
       var str = raw.toString().trim();
-      if (str.startsWith('"') && str.endsWith('"')) { try { str = jsonDecode(str) as String; } catch (_) {} }
+      if (str.startsWith('"') && str.endsWith('"')) {
+        try { str = jsonDecode(str) as String; } catch (_) {}
+      }
       if (str.isNotEmpty && str != 'null' && str != '""') {
         final map = jsonDecode(str) as Map<String, dynamic>;
         final dpr = MediaQuery.of(context).devicePixelRatio;
         final size = MediaQuery.of(context).size;
         final x = ((map['x'] as num).toDouble() * dpr).clamp(0.0, size.width * dpr);
         final y = ((map['y'] as num).toDouble() * dpr).clamp(0.0, size.height * dpr);
-        await const MethodChannel('com.example.webwrap/native_click').invokeMethod('tap', {'x': x, 'y': y});
+        await const MethodChannel('com.example.webwrap/native_click')
+            .invokeMethod('tap', {'x': x, 'y': y});
         return;
       }
-    } catch (e) { debugPrint('Tap: $e'); }
+    } catch (e) {
+      debugPrint('Tap: $e');
+    }
     _controller.runJavaScript('window.__tvNav&&window.__tvNav.select();');
   }
 
+  Future<bool> _showExitDialog(BuildContext ctx) async {
+    final res = await showDialog<bool>(
+      context: ctx,
+      barrierDismissible: false,
+      builder: (c) => AlertDialog(
+        backgroundColor: const Color(0xFF1E1E1E),
+        title: const Text('Keluar Aplikasi?', style: TextStyle(color: Colors.white)),
+        content: const Text('Apakah Anda yakin ingin keluar dari aplikasi?', style: TextStyle(color: Colors.white70)),
+        actions: [
+          TextButton(
+            autofocus: true,
+            onPressed: () => Navigator.of(c).pop(false),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(c).pop(true),
+            child: const Text('Keluar'),
+          ),
+        ],
+      ),
+    );
+    return res ?? false;
+  }
+
+  Future<void> _handleExitRequest() async {
+    if (await _controller.canGoBack()) {
+      await _controller.goBack();
+      _updateCanGoBack();
+      return;
+    }
+    if (!mounted) return;
+    final ok = await _showExitDialog(context);
+    if (ok) SystemNavigator.pop();
+  }
+
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
     final k = event.logicalKey;
-    if (k == LogicalKeyboardKey.keyF || k == LogicalKeyboardKey.contextMenu || k == LogicalKeyboardKey.info) { _cycleFit(); return KeyEventResult.handled; }
-    if (k == LogicalKeyboardKey.arrowUp) { _controller.runJavaScript('window.__tvNav&&window.__tvNav.move("up");'); return KeyEventResult.handled; }
-    if (k == LogicalKeyboardKey.arrowDown) { _controller.runJavaScript('window.__tvNav&&window.__tvNav.move("down");'); return KeyEventResult.handled; }
-    if (k == LogicalKeyboardKey.arrowLeft) { _controller.runJavaScript('window.__tvNav&&window.__tvNav.move("left");'); return KeyEventResult.handled; }
-    if (k == LogicalKeyboardKey.arrowRight) { _controller.runJavaScript('window.__tvNav&&window.__tvNav.move("right");'); return KeyEventResult.handled; }
-    if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.select || k == LogicalKeyboardKey.numpadEnter || k == LogicalKeyboardKey.gameButtonA || k == LogicalKeyboardKey.mediaPlayPause) { _trustedTap(); return KeyEventResult.handled; }
+    if (k == LogicalKeyboardKey.escape || k == LogicalKeyboardKey.browserBack) {
+      _handleExitRequest();
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.keyF || k == LogicalKeyboardKey.contextMenu || k == LogicalKeyboardKey.info) {
+      _cycleFit();
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.keyD) {
+      _cycleUA();
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.keyS) {
+      _toggleSponsor();
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.arrowUp) {
+      _controller.runJavaScript('window.__tvNav&&window.__tvNav.move("up");');
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.arrowDown) {
+      _controller.runJavaScript('window.__tvNav&&window.__tvNav.move("down");');
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.arrowLeft) {
+      _controller.runJavaScript('window.__tvNav&&window.__tvNav.move("left");');
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.arrowRight) {
+      _controller.runJavaScript('window.__tvNav&&window.__tvNav.move("right");');
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.enter ||
+        k == LogicalKeyboardKey.select ||
+        k == LogicalKeyboardKey.numpadEnter ||
+        k == LogicalKeyboardKey.gameButtonA ||
+        k == LogicalKeyboardKey.mediaPlayPause) {
+      _trustedTap();
+      return KeyEventResult.handled;
+    }
     return KeyEventResult.ignored;
+  }
+
+  bool _isAllowedHost(String target, String? baseHost) {
+    const allowed = [
+      'youtube.com',
+      'youtu.be',
+      'googlevideo.com',
+      'ggpht.com',
+      'gstatic.com',
+      'google.com',
+      'googleusercontent.com',
+    ];
+    if (baseHost != null && (target == baseHost || target.endsWith('.$baseHost'))) {
+      return true;
+    }
+    for (final d in allowed) {
+      if (target == d || target.endsWith('.$d')) return true;
+    }
+    return false;
+  }
+
+  String _resolveStartUrl(String url) {
+    if (_uaMode == 0) {
+      final uri = Uri.tryParse(url);
+      if (uri != null && uri.host.contains('youtube.com') && (uri.path == '/' || uri.path.isEmpty)) {
+        return 'https://www.youtube.com/tv';
+      }
+    }
+    return url;
   }
 
   void _initWebView() {
     late final PlatformWebViewControllerCreationParams params;
     if (WebViewPlatform.instance is WebKitWebViewPlatform) {
       params = WebKitWebViewControllerCreationParams(
-        allowsInlineMediaPlayback: widget.config.webview.allowInlineMediaPlayback,
-        mediaTypesRequiringUserAction: widget.config.webview.allowMediaPlayback ? const <PlaybackMediaTypes>{} : {PlaybackMediaTypes.audio, PlaybackMediaTypes.video},
+        allowsInlineMediaPlayback:
+            widget.config.webview.allowInlineMediaPlayback,
+        mediaTypesRequiringUserAction: widget.config.webview.allowMediaPlayback
+            ? const <PlaybackMediaTypes>{}
+            : {PlaybackMediaTypes.audio, PlaybackMediaTypes.video},
       );
     } else {
       params = const PlatformWebViewControllerCreationParams();
     }
-    final WebViewController controller = WebViewController.fromPlatformCreationParams(params);
+    final WebViewController controller =
+        WebViewController.fromPlatformCreationParams(params);
 
     if (controller.platform is AndroidWebViewController) {
       AndroidWebViewController.enableDebugging(kDebugMode);
-      (controller.platform as AndroidWebViewController).setMediaPlaybackRequiresUserGesture(!widget.config.webview.allowMediaPlayback);
+      (controller.platform as AndroidWebViewController)
+          .setMediaPlaybackRequiresUserGesture(
+        !widget.config.webview.allowMediaPlayback,
+      );
     }
 
-    if (widget.config.webview.clearCookiesOnStart) WebViewCookieManager().clearCookies();
+    if (widget.config.webview.clearCookiesOnStart) {
+      WebViewCookieManager().clearCookies();
+    }
+
     final baseUri = Uri.tryParse(widget.config.app.websiteUrl);
 
     controller
-      ..setJavaScriptMode(widget.config.webview.enableJavascript ? JavaScriptMode.unrestricted : JavaScriptMode.disabled)
+      ..setJavaScriptMode(widget.config.webview.enableJavascript
+          ? JavaScriptMode.unrestricted
+          : JavaScriptMode.disabled)
       ..setBackgroundColor(Colors.black)
+      ..setUserAgent(_currentUA)
       ..setNavigationDelegate(NavigationDelegate(
         onProgress: (int progress) {},
         onPageStarted: (String url) => _cache.saveLastUrl(url),
+        onUrlChange: (UrlChange change) => _handleYouTubeUrl(change.url),
         onPageFinished: (String url) async {
           _updateCanGoBack();
           await _injectAll();
-          try { _cache.cachePage(url, await _controller.getTitle() ?? 'Pagina'); } catch (_) {}
+          await _handleYouTubeUrl(url);
+          try {
+            _cache.cachePage(url, await _controller.getTitle() ?? 'Pagina');
+          } catch (_) {}
         },
         onWebResourceError: (WebResourceError error) {
-          if ((error.isForMainFrame ?? false) && error.errorCode != -999) debugPrint('WV: ${error.description}');
+          if ((error.isForMainFrame ?? false) && error.errorCode != -999) {
+            debugPrint('WV: ${error.description}');
+          }
         },
-        onHttpError: (HttpResponseError error) => debugPrint('HTTP: ${error.response?.statusCode}'),
+        onHttpError: (HttpResponseError error) =>
+            debugPrint('HTTP: ${error.response?.statusCode}'),
         onNavigationRequest: (NavigationRequest request) {
           final native = _interceptor.handleNavigationRequest(request.url);
-          if (native == NavigationDecision.prevent) return NavigationDecision.prevent;
-          if (request.isMainFrame && baseUri != null) {
+          if (native == NavigationDecision.prevent) {
+            return NavigationDecision.prevent;
+          }
+          if (request.isMainFrame) {
             final uri = Uri.tryParse(request.url);
             if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
               final target = uri.host.replaceFirst(RegExp(r'^www\.'), '').toLowerCase();
-              final base = baseUri.host.replaceFirst(RegExp(r'^www\.'), '').toLowerCase();
-              if (target != base && !target.endsWith('.$base')) return NavigationDecision.prevent;
+              final base = baseUri?.host.replaceFirst(RegExp(r'^www\.'), '').toLowerCase();
+              if (!_isAllowedHost(target, base)) {
+                debugPrint('Blocked redirect: ${request.url}');
+                return NavigationDecision.prevent;
+              }
             }
           }
           return native;
         },
       ))
-      ..loadRequest(Uri.parse(widget.config.app.websiteUrl));
+      ..loadRequest(Uri.parse(_resolveStartUrl(widget.config.app.websiteUrl)));
 
-    if (widget.config.webview.userAgent != null) controller.setUserAgent(widget.config.webview.userAgent);
-    if (widget.config.webview.clearCacheOnStart) { _cache.clearCache(controller); } else { _cache.enableWebViewCache(controller); }
+    if (widget.config.webview.clearCacheOnStart) {
+      _cache.clearCache(controller);
+    } else {
+      _cache.enableWebViewCache(controller);
+    }
 
     _controller = controller;
-    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _focusNode.requestFocus(); });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusNode.requestFocus();
+    });
   }
 
   Future<void> _updateCanGoBack() async {
@@ -306,14 +582,13 @@ class _WebViewScreenState extends State<WebViewScreen> {
     if (mounted && can != _canGoBack) setState(() => _canGoBack = can);
   }
 
-  Future<bool> _goBack() async {
-    if (await _controller.canGoBack()) { await _controller.goBack(); _updateCanGoBack(); return false; }
-    return true;
-  }
-
   void _onDown(PointerDownEvent e) {
     if (e.position.dx < _edge && _canGoBack) {
-      setState(() { _startPos = e.position; _dragging = false; _dragDist = 0; });
+      setState(() {
+        _startPos = e.position;
+        _dragging = false;
+        _dragDist = 0;
+      });
     }
   }
 
@@ -321,14 +596,23 @@ class _WebViewScreenState extends State<WebViewScreen> {
     if (_startPos == null || !_canGoBack) return;
     final dx = e.position.dx - _startPos!.dx;
     if (dx > 10 && !_dragging) setState(() => _dragging = true);
-    if (_dragging && dx > 0) setState(() => _dragDist = dx.clamp(0.0, MediaQuery.of(context).size.width));
+    if (_dragging && dx > 0) {
+      setState(() => _dragDist = dx.clamp(0.0, MediaQuery.of(context).size.width));
+    }
   }
 
   void _onUp(PointerUpEvent e) {
     if (_startPos == null) return;
     final limit = MediaQuery.of(context).size.width * 0.3;
-    if (_canGoBack && _dragging && _dragDist > limit) _goBack();
-    setState(() { _dragging = false; _dragDist = 0; _startPos = null; });
+    if (_canGoBack && _dragging && _dragDist > limit) {
+      _controller.goBack();
+      _updateCanGoBack();
+    }
+    setState(() {
+      _dragging = false;
+      _dragDist = 0;
+      _startPos = null;
+    });
   }
 
   @override
@@ -345,17 +629,20 @@ class _WebViewScreenState extends State<WebViewScreen> {
     SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
       statusBarColor: theme.statusBarColor,
       statusBarIconBrightness: theme.statusBarBrightness,
-      statusBarBrightness: theme.statusBarBrightness == Brightness.dark ? Brightness.light : Brightness.dark,
+      statusBarBrightness: theme.statusBarBrightness == Brightness.dark
+          ? Brightness.light
+          : Brightness.dark,
     ));
 
-    final opacity = _dragging ? 1.0 - (_dragDist / 800.0).clamp(0.0, 0.3).toDouble() : 1.0;
+    final opacity = _dragging
+        ? 1.0 - (_dragDist / 800.0).clamp(0.0, 0.3).toDouble()
+        : 1.0;
 
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
-        final exit = await _goBack();
-        if (exit && context.mounted) Navigator.of(context).pop();
+        await _handleExitRequest();
       },
       child: Scaffold(
         backgroundColor: theme.backgroundColor,
@@ -386,27 +673,44 @@ class _WebViewScreenState extends State<WebViewScreen> {
                 top: 12,
                 right: 12,
                 child: SafeArea(
-                  child: Material(
-                    color: Colors.black54,
-                    borderRadius: BorderRadius.circular(24),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(24),
-                      onTap: _cycleFit,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(_fitIcons[_fitMode], color: Colors.white, size: 20),
-                            const SizedBox(width: 6),
-                            Text(_fitLabels[_fitMode], style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
-                          ],
-                        ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _pillButton(icon: _uaIcon, label: _uaLabel, onTap: _cycleUA),
+                      const SizedBox(width: 8),
+                      _pillButton(icon: _fitIcons[_fitMode], label: _fitLabels[_fitMode], onTap: _cycleFit),
+                      const SizedBox(width: 8),
+                      _pillButton(
+                        icon: _sponsorEnabled ? Icons.skip_next : Icons.skip_next_outlined,
+                        label: _sponsorEnabled ? 'SB' : 'SB off',
+                        onTap: _toggleSponsor,
                       ),
-                    ),
+                    ],
                   ),
                 ),
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _pillButton({required IconData icon, required String label, required VoidCallback onTap}) {
+    return Material(
+      color: Colors.black54,
+      borderRadius: BorderRadius.circular(24),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(24),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, color: Colors.white, size: 20),
+              const SizedBox(width: 6),
+              Text(label, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
             ],
           ),
         ),
