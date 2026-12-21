@@ -9,7 +9,7 @@ import '../services/connectivity_service.dart';
 import '../services/cache_service.dart';
 import '../services/url_interceptor_service.dart';
 
-/// Fullscreen WebView with gesture navigation + TV D-Pad support
+/// Fullscreen WebView with gesture navigation + TV D-Pad + Fit Screen mode
 class WebViewScreen extends StatefulWidget {
   final AppConfig config;
 
@@ -40,6 +40,19 @@ class _WebViewScreenState extends State<WebViewScreen> {
   double _dragDistance = 0.0;
   bool _isDragging = false;
   static const double _edgeThreshold = 20.0;
+
+  // Fit screen mode: 0 = Fit/Contain, 1 = Penuh/Cover, 2 = Stretch/Fill
+  int _fitMode = 0;
+  static const List<String> _fitLabels = [
+    'Fit',
+    'Penuh',
+    'Stretch',
+  ];
+  static const List<IconData> _fitIcons = [
+    Icons.fit_screen,
+    Icons.fullscreen,
+    Icons.aspect_ratio,
+  ];
 
   @override
   void initState() {
@@ -88,6 +101,98 @@ class _WebViewScreenState extends State<WebViewScreen> {
         _previousConnectionState = isConnected;
       }
     });
+  }
+
+  /// Ganti mode layar Fit dan terapkan ke halaman WebView
+  Future<void> _cycleFitMode() async {
+    setState(() {
+      _fitMode = (_fitMode + 1) % 3;
+    });
+    await _applyFitMode();
+  }
+
+  /// Terapkan CSS mode Fit ke elemen video/iframe
+  Future<void> _applyFitMode() async {
+    final mode = _fitMode;
+    final js = '''
+      (function() {
+        var styleId = 'webwrap-fit-style';
+        var old = document.getElementById(styleId);
+        if (old) old.remove();
+
+        var style = document.createElement('style');
+        style.id = styleId;
+
+        if ($mode === 0) {
+          // Fit / Contain (rasio asli)
+          style.innerHTML = `
+            video {
+              object-fit: contain !important;
+              max-width: 100vw !important;
+              max-height: 100vh !important;
+            }
+            iframe {
+              object-fit: contain !important;
+            }
+          `;
+        } else if ($mode === 1) {
+          // Penuh / Cover (zoom memenuhi layar)
+          style.innerHTML = `
+            video {
+              object-fit: cover !important;
+              width: 100vw !important;
+              height: 100vh !important;
+              max-width: none !important;
+              max-height: none !important;
+            }
+            iframe {
+              width: 100vw !important;
+              height: 100vh !important;
+              max-width: none !important;
+              max-height: none !important;
+              object-fit: cover !important;
+            }
+            .player, .video-player, .jwplayer, .video-js, #player, #video-player {
+              width: 100vw !important;
+              height: 100vh !important;
+              max-width: none !important;
+              max-height: none !important;
+            }
+          `;
+        } else {
+          // Stretch / Fill (dipaksa penuh)
+          style.innerHTML = `
+            video {
+              object-fit: fill !important;
+              width: 100vw !important;
+              height: 100vh !important;
+              max-width: none !important;
+              max-height: none !important;
+            }
+            iframe {
+              width: 100vw !important;
+              height: 100vh !important;
+              max-width: none !important;
+              max-height: none !important;
+              object-fit: fill !important;
+            }
+            .player, .video-player, .jwplayer, .video-js, #player, #video-player {
+              width: 100vw !important;
+              height: 100vh !important;
+              max-width: none !important;
+              max-height: none !important;
+            }
+          `;
+        }
+
+        document.head.appendChild(style);
+      })();
+    ''';
+    try {
+      await _webViewController.runJavaScript(js);
+    } catch (e) {
+      debugPrint('Gagal menerapkan mode Fit: $e');
+    }
   }
 
   /// Inject JavaScript AdBlock + navigasi D-Pad
@@ -254,6 +359,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
     ''';
     try {
       await _webViewController.runJavaScript(js);
+      await _applyFitMode();
     } catch (e) {
       debugPrint('Gagal menyuntikkan skrip: $e');
     }
@@ -266,6 +372,14 @@ class _WebViewScreenState extends State<WebViewScreen> {
     }
 
     final key = event.logicalKey;
+
+    // Tombol khusus remote untuk ganti mode Fit (F / Menu / Info)
+    if (key == LogicalKeyboardKey.keyF ||
+        key == LogicalKeyboardKey.contextMenu ||
+        key == LogicalKeyboardKey.info) {
+      _cycleFitMode();
+      return KeyEventResult.handled;
+    }
 
     if (key == LogicalKeyboardKey.arrowUp) {
       _webViewController.runJavaScript(
@@ -290,6 +404,223 @@ class _WebViewScreenState extends State<WebViewScreen> {
     if (key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.select ||
         key == LogicalKeyboardKey.numpadEnter ||
+        key == LogicalKeyboardKey.gameButtonA) {
+      _webViewController.runJavaScript(
+          'window.__tvNav && window.__tvNav.select();');
+      return KeyEventResult.handled;
+    }
+
+    return KeyEventResult.ignored;
+  }
+
+  /// Initialize WebView
+  void _initializeWebView() {
+    late final PlatformWebViewControllerCreationParams params;
+
+    if (WebViewPlatform.instance is WebKitWebViewPlatform) {
+      params = WebKitWebViewControllerCreationParams(
+        allowsInlineMediaPlayback:
+            widget.config.webview.allowInlineMediaPlayback,
+        mediaTypesRequiringUserAction:
+            widget.config.webview.allowMediaPlayback
+                ? const <PlaybackMediaTypes>{}
+                : {
+                    PlaybackMediaTypes.audio,
+                    PlaybackMediaTypes.video,
+                  },
+      );
+    } else {
+      params = const PlatformWebViewControllerCreationParams();
+    }
+
+    final WebViewController controller =
+        WebViewController.fromPlatformCreationParams(params);
+
+    if (controller.platform is AndroidWebViewController) {
+      AndroidWebViewController.enableDebugging(kDebugMode);
+      (controller.platform as AndroidWebViewController)
+          .setMediaPlaybackRequiresUserGesture(
+        !widget.config.webview.allowMediaPlayback,
+      );
+    }
+
+    final cookieManager = WebViewCookieManager();
+    if (widget.config.webview.clearCookiesOnStart) {
+      cookieManager.clearCookies();
+    }
+
+    final baseUri = Uri.tryParse(widget.config.app.websiteUrl);
+
+    controller
+      ..setJavaScriptMode(
+        widget.config.webview.enableJavascript
+            ? JavaScriptMode.unrestricted
+            : JavaScriptMode.disabled,
+      )
+      ..setBackgroundColor(Colors.white)
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onProgress: (int progress) {},
+          onPageStarted: (String url) {
+            _cacheService.saveLastUrl(url);
+          },
+          onPageFinished: (String url) async {
+            _updateCanGoBack();
+            await _injectScripts();
+
+            try {
+              final title =
+                  await _webViewController.getTitle() ?? 'Pagina senza titolo';
+              _cacheService.cachePage(url, title);
+            } catch (e) {
+              // Silently fail
+            }
+          },
+          onWebResourceError: (WebResourceError error) {
+            if (error.isForMainFrame ?? false) {
+              if (error.errorCode == -999) return;
+              debugPrint('WebView Error: ${error.description}');
+            }
+          },
+          onHttpError: (HttpResponseError error) {
+            debugPrint('HTTP Error: ${error.response?.statusCode}');
+          },
+          onNavigationRequest: (NavigationRequest request) {
+            final nativeDecision =
+                _urlInterceptorService.handleNavigationRequest(request.url);
+            if (nativeDecision == NavigationDecision.prevent) {
+              return NavigationDecision.prevent;
+            }
+
+            if (request.isMainFrame && baseUri != null) {
+              final uri = Uri.tryParse(request.url);
+              if (uri != null &&
+                  (uri.scheme == 'http' || uri.scheme == 'https')) {
+                final targetHost = uri.host
+                    .replaceFirst(RegExp(r'^www\.'), '')
+                    .toLowerCase();
+                final baseHost = baseUri.host
+                    .replaceFirst(RegExp(r'^www\.'), '')
+                    .toLowerCase();
+
+                final isAllowed = targetHost == baseHost ||
+                    targetHost.endsWith('.$baseHost');
+
+                if (!isAllowed) {
+                  debugPrint('Bloccato redirect: ${request.url}');
+                  return NavigationDecision.prevent;
+                }
+              }
+            }
+
+            return nativeDecision;
+          },
+        ),
+      )
+      ..loadRequest(Uri.parse(widget.config.app.websiteUrl));
+
+    if (widget.config.webview.userAgent != null) {
+      controller.setUserAgent(widget.config.webview.userAgent);
+    }
+
+    if (widget.config.webview.clearCacheOnStart) {
+      _cacheService.clearCache(controller);
+    } else {
+      _cacheService.enableWebViewCache(controller);
+    }
+
+    _webViewController = controller;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusNode.requestFocus();
+    });
+  }
+
+  Future<void> _updateCanGoBack() async {
+    final canGoBack = await _webViewController.canGoBack();
+    if (mounted && canGoBack != _canGoBack) {
+      setState(() {
+        _canGoBack = canGoBack;
+      });
+    }
+  }
+
+  Future<bool> _handleBackNavigation() async {
+    if (await _webViewController.canGoBack()) {
+      await _webViewController.goBack();
+      _updateCanGoBack();
+      return false;
+    }
+    return true;
+  }
+
+  void _handlePointerDown(PointerDownEvent event) {
+    if (event.position.dx < _edgeThreshold && _canGoBack) {
+      setState(() {
+        _startPosition = event.position;
+        _isDragging = false;
+        _dragDistance = 0.0;
+      });
+    }
+  }
+
+  void _handlePointerMove(PointerMoveEvent event) {
+    if (_startPosition == null || !_canGoBack) return;
+
+    final dx = event.position.dx - _startPosition!.dx;
+
+    if (dx > 10 && !_isDragging) {
+      setState(() {
+        _isDragging = true;
+      });
+    }
+
+    if (_isDragging && dx > 0) {
+      setState(() {
+        _dragDistance = dx.clamp(0.0, MediaQuery.of(context).size.width);
+      });
+    }
+  }
+
+  void _handlePointerUp(PointerUpEvent event) {
+    if (_startPosition == null) return;
+
+    final threshold = MediaQuery.of(context).size.width * 0.3;
+
+    if (_canGoBack && _isDragging && _dragDistance > threshold) {
+      _handleBackNavigation();
+    }
+
+    setState(() {
+      _isDragging = false;
+      _dragDistance = 0.0;
+      _startPosition = null;
+    });
+  }
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    _connectivityService.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final currentBrightness = MediaQuery.of(context).platformBrightness;
+    final currentTheme = widget.config.theme.getTheme(currentBrightness);
+
+    SystemChrome.setSystemUIOverlayStyle(
+      SystemUiOverlayStyle(
+        statusBarColor: currentTheme.statusBarColor,
+        statusBarIconBrightness: currentTheme.statusBarBrightness,
+        statusBarBrightness: currentTheme.statusBarBrightness == Brightness.dark
+            ? Brightness.light
+            : Brightness.dark,
+      ),
+    );
+
+    final double drnter ||
         key == LogicalKeyboardKey.gameButtonA) {
       _webViewController.runJavaScript(
           'window.__tvNav && window.__tvNav.select();');
