@@ -10,11 +10,16 @@ void main() async {
   // Load configuration from YAML
   final AppConfig config = await ConfigParser.loadConfig();
 
-  // Set preferred orientations (portrait only for mobile app feel)
+  // Izinkan semua orientasi agar adaptif (TV landscape, HP portrait/landscape)
   await SystemChrome.setPreferredOrientations([
     DeviceOrientation.portraitUp,
     DeviceOrientation.portraitDown,
+    DeviceOrientation.landscapeLeft,
+    DeviceOrientation.landscapeRight,
   ]);
+
+  // Mode layar penuh agar nyaman di TV / landscape
+  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
 
   runApp(WebWrapApp(config: config));
 }
