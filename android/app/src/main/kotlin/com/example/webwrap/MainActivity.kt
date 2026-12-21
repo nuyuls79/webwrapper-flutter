@@ -1,7 +1,12 @@
 package com.example.webwrap
 
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
-import android.view.MotionEvent
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -13,24 +18,46 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
             .setMethodCallHandler { call, result ->
-                if (call.method == "tap") {
-                    val x = (call.argument<Double>("x") ?: 0.0).toFloat()
-                    val y = (call.argument<Double>("y") ?: 0.0).toFloat()
-                    dispatchTap(x, y)
-                    result.success(true)
+                if (call.method == "sendKey") {
+                    val keyCode = call.argument<Int>("keyCode") ?: 0
+                    val ok = dispatchKeyToWebView(keyCode)
+                    result.success(ok)
                 } else {
                     result.notImplemented()
                 }
             }
     }
 
-    private fun dispatchTap(x: Float, y: Float) {
+    private fun dispatchKeyToWebView(keyCode: Int): Boolean {
+        val webView = findWebView(window.decorView)
         val downTime = SystemClock.uptimeMillis()
-        val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0)
-        val up = MotionEvent.obtain(downTime, downTime + 50, MotionEvent.ACTION_UP, x, y, 0)
-        window.decorView.dispatchTouchEvent(down)
-        window.decorView.dispatchTouchEvent(up)
-        down.recycle()
-        up.recycle()
+        val down = KeyEvent(downTime, downTime, KeyEvent.ACTION_DOWN, keyCode)
+        val up = KeyEvent(downTime, downTime + 40, KeyEvent.ACTION_UP, keyCode)
+
+        if (webView != null) {
+            webView.requestFocus()
+            webView.dispatchKeyEvent(down)
+            Handler(Looper.getMainLooper()).postDelayed({
+                webView.dispatchKeyEvent(up)
+            }, 35)
+            return true
+        }
+
+        dispatchKeyEvent(down)
+        Handler(Looper.getMainLooper()).postDelayed({
+            dispatchKeyEvent(up)
+        }, 35)
+        return true
+    }
+
+    private fun findWebView(view: View): WebView? {
+        if (view is WebView) return view
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                val res = findWebView(view.getChildAt(i))
+                if (res != null) return res
+            }
+        }
+        return null
     }
 }
