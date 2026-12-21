@@ -25,7 +25,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
   late final URLInterceptorService _interceptor;
   final FocusNode _focusNode = FocusNode();
 
-  // UA Fire TV / Android TV stabil (lebih ramah guest mode daripada Cobalt 25)
+  // UA TV stabil (ramah guest mode)
   static const String _tvUA =
       'Mozilla/5.0 (Linux; Android 9; AFTMM Build/PS7233) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/70.0.3538.110 Safari/537.36';
   static const String _tvAltUA =
@@ -43,8 +43,11 @@ class _WebViewScreenState extends State<WebViewScreen> {
   Timer? _loadTimer;
   Timer? _autoRetryTimer;
 
-  bool _backBusy = false;
-  DateTime _lastBackAt = DateTime.fromMillisecondsSinceEpoch(0);
+  // Back press tracking
+  DateTime _lastRawBackAt = DateTime.fromMillisecondsSinceEpoch(0);
+  final List<DateTime> _backPressLog = [];
+  bool _slowBackBusy = false;
+  bool _exitDialogOpen = false;
   int _rootBackCount = 0;
 
   bool _isYouTubeUrl(String url) {
@@ -168,8 +171,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
       Object.defineProperty(navigator, 'platform', { get: function(){ return 'Linux armv8l'; } });
       Object.defineProperty(navigator, 'webdriver', { get: function(){ return false; } });
     } catch(e){}
-
-    // Paksa viewport normal (jangan 4K) agar tombol guest bisa diklik
     try {
       var fixViewport = function() {
         var m = document.querySelector('meta[name="viewport"]');
@@ -247,8 +248,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
         var bodyText = (document.body && document.body.innerText) ? document.body.innerText : '';
         var isLogin = bodyText.indexOf('Selamat datang kembali') !== -1 ||
                       bodyText.indexOf('Login dengan ponsel') !== -1 ||
-                      bodyText.indexOf('Sign in') !== -1 ||
-                      bodyText.indexOf('Masuk') !== -1 && bodyText.indexOf('Tonton sebagai tamu') !== -1;
+                      bodyText.indexOf('Sign in') !== -1;
 
         var active = document.activeElement;
         var activeInGuide = false;
@@ -391,29 +391,37 @@ class _WebViewScreenState extends State<WebViewScreen> {
     }
   }
 
-  Future<bool> _showExitDialog(BuildContext ctx) async {
-    final res = await showDialog<bool>(
-      context: ctx,
-      barrierDismissible: false,
-      builder: (c) => AlertDialog(
-        backgroundColor: const Color(0xFF1E1E1E),
-        title: const Text('Keluar Aplikasi?', style: TextStyle(color: Colors.white)),
-        content: const Text('Apakah Anda yakin ingin keluar dari aplikasi?',
-            style: TextStyle(color: Colors.white70)),
-        actions: [
-          TextButton(
-            autofocus: true,
-            onPressed: () => Navigator.of(c).pop(false),
-            child: const Text('Batal'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.of(c).pop(true),
-            child: const Text('Keluar'),
-          ),
-        ],
-      ),
-    );
-    return res ?? false;
+  Future<void> _showExitDialogSafe() async {
+    if (_exitDialogOpen || !mounted) return;
+    _exitDialogOpen = true;
+    try {
+      final res = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (c) => AlertDialog(
+          backgroundColor: const Color(0xFF1E1E1E),
+          title: const Text('Keluar Aplikasi?', style: TextStyle(color: Colors.white)),
+          content: const Text('Apakah Anda yakin ingin keluar dari aplikasi?',
+              style: TextStyle(color: Colors.white70)),
+          actions: [
+            TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.of(c).pop(false),
+              child: const Text('Batal'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.of(c).pop(true),
+              child: const Text('Keluar'),
+            ),
+          ],
+        ),
+      );
+      if (res == true) {
+        SystemNavigator.pop();
+      }
+    } finally {
+      _exitDialogOpen = false;
+    }
   }
 
   Future<void> _handleExitRequest() async {
@@ -422,18 +430,40 @@ class _WebViewScreenState extends State<WebViewScreen> {
       _updateCanGoBack();
       return;
     }
-    if (!mounted) return;
-    final ok = await _showExitDialog(context);
-    if (ok) SystemNavigator.pop();
+    await _showExitDialogSafe();
   }
 
+  // Dipanggil oleh Focus dan PopScope; deduplikasi event fisik yang sama
   Future<void> _onSystemBack() async {
+    if (_exitDialogOpen) return;
     final now = DateTime.now();
-    if (_backBusy) return;
-    if (now.difference(_lastBackAt) < const Duration(milliseconds: 650)) return;
 
-    _lastBackAt = now;
-    _backBusy = true;
+    // Abaikan duplikat dari satu tekanan fisik (Focus + PopScope)
+    if (now.difference(_lastRawBackAt) < const Duration(milliseconds: 160)) {
+      return;
+    }
+    _lastRawBackAt = now;
+
+    // Bersihkan log lama (> 1,4 detik)
+    _backPressLog.removeWhere(
+        (t) => now.difference(t) > const Duration(milliseconds: 1400));
+    _backPressLog.add(now);
+
+    // Deteksi spam cepat: 3 tekanan dalam <= 1,3 detik
+    final fastBurst = _backPressLog.length >= 3 &&
+        now.difference(_backPressLog.first) <=
+            const Duration(milliseconds: 1300);
+
+    if (fastBurst) {
+      _backPressLog.clear();
+      _rootBackCount = 0;
+      await _showExitDialogSafe();
+      return;
+    }
+
+    // Tekan pelan / normal -> satu langkah Back
+    if (_slowBackBusy) return;
+    _slowBackBusy = true;
     try {
       if (_isYouTubeUrl(_currentUrl)) {
         await _handleTvBack();
@@ -441,8 +471,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
         await _handleExitRequest();
       }
     } finally {
-      await Future.delayed(const Duration(milliseconds: 150));
-      _backBusy = false;
+      _slowBackBusy = false;
     }
   }
 
@@ -458,43 +487,44 @@ class _WebViewScreenState extends State<WebViewScreen> {
     final wasProfile = before['isProfile'] == true || before['hasGuide'] == true;
     final wasLogin = before['isLogin'] == true;
 
+    // Jika sudah berada di profil/guide (bukan layar login) -> dialog keluar
     if (wasProfile && !wasLogin) {
-      if (!mounted) return;
-      final ok = await _showExitDialog(context);
-      if (ok) SystemNavigator.pop();
+      await _showExitDialogSafe();
       return;
     }
 
+    // Kirim satu kali Escape native untuk Back ke YouTube TV
     await _sendNativeKey(111);
-    await Future.delayed(const Duration(milliseconds: 700));
+    await Future.delayed(const Duration(milliseconds: 750));
 
     final after = await _getBackState();
     final nowWatch = after['isWatch'] == true || after['hasVideo'] == true;
-    final nowProfile = (after['isProfile'] == true || after['hasGuide'] == true) &&
-        after['isLogin'] != true;
+    final nowProfile =
+        (after['isProfile'] == true || after['hasGuide'] == true) &&
+            after['isLogin'] != true;
 
+    // Fallback JS Escape hanya jika masih di video dan native tidak bereaksi
     if (wasWatch && nowWatch) {
       await _controller.runJavaScript(
           'window.__tubeSendKey && window.__tubeSendKey("Escape","Escape",27);');
       await Future.delayed(const Duration(milliseconds: 450));
     }
 
+    // Dari watch -> home, atau home -> guide: jangan tampilkan dialog
     if (wasWatch || nowWatch) {
       _rootBackCount = 0;
       return;
     }
-
     if (nowProfile) {
       _rootBackCount = 0;
       return;
     }
 
+    // Di home yang benar-benar tidak bereaksi: butuh 2 tekanan pelan baru dialog
     _rootBackCount++;
     if (_rootBackCount >= 2) {
       _rootBackCount = 0;
-      if (!mounted) return;
-      final ok = await _showExitDialog(context);
-      if (ok) SystemNavigator.pop();
+      await _showExitDialogSafe();
     }
   }
 
