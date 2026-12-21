@@ -5,21 +5,21 @@ app:
 
 splash_screen:
   image: "assets/splash/logo.png"
-  background_color: "#FFFFFF"
+  background_color: "#000000"
   duration_seconds: 2
 
 theme:
-  dark_mode: "system"
+  dark_mode: "dark"
   light:
-    primary_color: "#2196F3"
-    status_bar_color: "#1976D2"
-    status_bar_brightness: "dark"
-    background_color: "#FFFFFF"
-  dark:
-    primary_color: "#1976D2"
+    primary_color: "#FF0000"
     status_bar_color: "#000000"
     status_bar_brightness: "light"
-    background_color: "#121212"
+    background_color: "#000000"
+  dark:
+    primary_color: "#FF0000"
+    status_bar_color: "#000000"
+    status_bar_brightness: "light"
+    background_color: "#000000"
 
 offline:
   enabled: true
@@ -28,22 +28,19 @@ offline:
   show_retry_button: true
   retry_button_text: "Riprova"
   light:
-    background_color: "#F5F5F5"
-    text_color: "#333333"
+    background_color: "#000000"
+    text_color: "#FFFFFF"
   dark:
-    background_color: "#121212"
+    background_color: "#000000"
     text_color: "#FFFFFF"
 
 webview:
   enable_javascript: true
   enable_dom_storage: true
   enable_zoom: false
-  # UA diatur otomatis oleh kode (Cobalt TV / Desktop / HP)
   user_agent: null
-  # Ubah ke true SEKALI saat pertama kali pasang APK baru agar cache UA lama hilang,
-  # setelah itu kembalikan ke false agar login tersimpan.
-  clear_cache_on_start: true
-  clear_cookies_on_start: true
+  clear_cache_on_start: false
+  clear_cookies_on_start: false
   allow_media_playback: true
   allow_inline_media_playback: true
 
@@ -60,8 +57,3 @@ native_url_handlers:
   - "sms:"
   - "geo:"
   - "maps:"
-  - "whatsapp:"
-  - "tg:"
-  - "fb:"
-  - "twitter:"
-  - "instagram:"
