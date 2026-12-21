@@ -19,7 +19,7 @@ class WebViewScreen extends StatefulWidget {
 }
 
 class _WebViewScreenState extends State<WebViewScreen> {
-  WebViewController? _controller;
+  late final WebViewController _controller;
   late final ConnectivityService _connectivity;
   late final CacheService _cache;
   late final URLInterceptorService _interceptor;
@@ -89,7 +89,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
             duration: Duration(seconds: 2),
             behavior: SnackBarBehavior.floating,
           ));
-          _controller?.reload();
+          _controller.reload();
         }
         _prevConn = connected;
       }
@@ -134,11 +134,9 @@ class _WebViewScreenState extends State<WebViewScreen> {
     });
     _startWatchdog();
     try {
-      final c = _controller;
-      if (c == null) return;
-      await c.setUserAgent(_activeUA);
-      _cache.clearCache(c);
-      await c.loadRequest(Uri.parse('https://www.youtube.com/tv'));
+      await _controller.setUserAgent(_activeUA);
+      _cache.clearCache(_controller);
+      await _controller.loadRequest(Uri.parse('https://www.youtube.com/tv'));
     } catch (_) {}
   }
 
@@ -166,10 +164,38 @@ class _WebViewScreenState extends State<WebViewScreen> {
       Object.defineProperty(navigator, 'webdriver', { get: function(){ return false; } });
     } catch(e){}
   }
+  if (!window.__tvBackState) {
+    window.__tvBackState = function() {
+      try {
+        var hash = location.hash || '';
+        var path = location.pathname || '';
+        var hasVideo = false;
+        var vids = document.querySelectorAll('video');
+        for (var i = 0; i < vids.length; i++) {
+          var r = vids[i].getBoundingClientRect();
+          var st = window.getComputedStyle(vids[i]);
+          if (r.width > 50 && r.height > 50 && st.display !== 'none' && st.visibility !== 'hidden') {
+            hasVideo = true; break;
+          }
+        }
+        var guide = document.querySelector('ytlr-guide, #guide, .ytLrGuide, [role="dialog"], ytlr-popup, ytlr-dialog');
+        var hasGuide = !!guide && guide.getBoundingClientRect().width > 100;
+        var isWatch = hasVideo || /watch|v=/.test(hash);
+        var isDeep = /watch|v=|browse|channel|search|result|playlist|video/.test(hash);
+        var isRoot = !hasVideo && !isDeep;
+        return JSON.stringify({
+          hash: hash, path: path, hasVideo: hasVideo, hasGuide: hasGuide,
+          isWatch: isWatch, isDeep: isDeep, isRoot: isRoot
+        });
+      } catch(e) {
+        return JSON.stringify({error: '' + e});
+      }
+    };
+  }
 })();
 ''';
     try {
-      await _controller?.runJavaScript(js);
+      await _controller.runJavaScript(js);
     } catch (_) {}
   }
 
@@ -192,10 +218,26 @@ class _WebViewScreenState extends State<WebViewScreen> {
       }
     };
   }
+  if (!window.__tubeSendKey) {
+    window.__tubeSendKey = function(key, code, keyCode) {
+      function fire(type) {
+        var ev = new KeyboardEvent(type, { key: key, code: code, bubbles: true, cancelable: true });
+        try {
+          Object.defineProperty(ev, 'keyCode', { get: function(){ return keyCode; } });
+          Object.defineProperty(ev, 'which', { get: function(){ return keyCode; } });
+        } catch(e) {}
+        var active = document.activeElement;
+        var target = (active && active !== document.body) ? active : document;
+        target.dispatchEvent(ev);
+      }
+      fire('keydown');
+      setTimeout(function(){ fire('keyup'); }, 40);
+    };
+  }
 })();
 ''';
     try {
-      await _controller?.runJavaScript(polyfills);
+      await _controller.runJavaScript(polyfills);
     } catch (_) {}
 
     if (_userScriptCache == null) {
@@ -219,7 +261,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
 })();
 ''';
     try {
-      await _controller?.runJavaScript(wrapped);
+      await _controller.runJavaScript(wrapped);
     } catch (e) {
       debugPrint('Gagal menyuntikkan userscript: $e');
     }
@@ -238,6 +280,21 @@ class _WebViewScreenState extends State<WebViewScreen> {
       if (ok == true) return;
     } catch (e) {
       debugPrint('Native key gagal: $e');
+    }
+  }
+
+  Map<String, dynamic> _decodeJsMap(dynamic raw) {
+    try {
+      var str = raw.toString().trim();
+      if (str.startsWith('"') && str.endsWith('"')) {
+        str = jsonDecode(str) as String;
+      }
+      if (str.isEmpty || str == 'null') return {};
+      final decoded = jsonDecode(str);
+      if (decoded is Map<String, dynamic>) return decoded;
+      return {};
+    } catch (_) {
+      return {};
     }
   }
 
@@ -267,15 +324,58 @@ class _WebViewScreenState extends State<WebViewScreen> {
   }
 
   Future<void> _handleExitRequest() async {
-    final c = _controller;
-    if (c != null && await c.canGoBack()) {
-      await c.goBack();
+    if (await _controller.canGoBack()) {
+      await _controller.goBack();
       _updateCanGoBack();
       return;
     }
     if (!mounted) return;
     final ok = await _showExitDialog(context);
     if (ok) SystemNavigator.pop();
+  }
+
+  Future<void> _handleTvBack() async {
+    if (await _controller.canGoBack()) {
+      await _controller.goBack();
+      _updateCanGoBack();
+      return;
+    }
+
+    Map<String, dynamic> before = {};
+    try {
+      final raw = await _controller.runJavaScriptReturningResult(
+          'window.__tvBackState ? window.__tvBackState() : "{}"');
+      before = _decodeJsMap(raw);
+    } catch (_) {}
+
+    await _sendNativeKey(111);
+    await _controller.runJavaScript(
+        'window.__tubeSendKey && window.__tubeSendKey("Escape","Escape",27);');
+    await Future.delayed(const Duration(milliseconds: 350));
+
+    Map<String, dynamic> after = {};
+    try {
+      final raw = await _controller.runJavaScriptReturningResult(
+          'window.__tvBackState ? window.__tvBackState() : "{}"');
+      after = _decodeJsMap(raw);
+    } catch (_) {}
+
+    final beforeWatch = before['isWatch'] == true || before['isDeep'] == true;
+    final afterWatch = after['isWatch'] == true || after['isDeep'] == true;
+    final beforeGuide = before['hasGuide'] == true;
+    final afterGuide = after['hasGuide'] == true;
+    final beforeRoot = before['isRoot'] == true;
+    final afterRoot = after['isRoot'] == true;
+
+    if (beforeWatch || afterWatch) return;
+    if (!beforeGuide && afterGuide) return;
+
+    if (afterGuide || beforeGuide || (beforeRoot && afterRoot)) {
+      if (!mounted) return;
+      final ok = await _showExitDialog(context);
+      if (ok) SystemNavigator.pop();
+      return;
+    }
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
@@ -287,7 +387,11 @@ class _WebViewScreenState extends State<WebViewScreen> {
     if (k == LogicalKeyboardKey.escape ||
         k == LogicalKeyboardKey.browserBack ||
         k == LogicalKeyboardKey.goBack) {
-      _handleExitRequest();
+      if (_isYouTubeUrl(_currentUrl)) {
+        _handleTvBack();
+      } else {
+        _handleExitRequest();
+      }
       return KeyEventResult.handled;
     }
 
@@ -402,15 +506,15 @@ class _WebViewScreenState extends State<WebViewScreen> {
       }
       final payloadStr = jsonEncode(payload);
       final jsArg = jsonEncode(payloadStr);
-      await _controller?.runJavaScript(
+      await _controller.runJavaScript(
           'window.onNetworkBridgeResponse && window.onNetworkBridgeResponse($jsArg);');
     } catch (_) {
-      await _controller?.runJavaScript(
+      await _controller.runJavaScript(
           'window.onNetworkBridgeResponse && window.onNetworkBridgeResponse("{\\"segments\\":[]}");');
     }
   }
 
-  void _initWebView() {
+  Future<void> _initWebView() async {
     late final PlatformWebViewControllerCreationParams params;
     if (WebViewPlatform.instance is WebKitWebViewPlatform) {
       params = WebKitWebViewControllerCreationParams(
@@ -432,6 +536,10 @@ class _WebViewScreenState extends State<WebViewScreen> {
           .setMediaPlaybackRequiresUserGesture(
         !widget.config.webview.allowMediaPlayback,
       );
+    }
+
+    if (widget.config.webview.clearCookiesOnStart) {
+      await WebViewCookieManager().clearCookies();
     }
 
     final baseUri = Uri.tryParse(widget.config.app.websiteUrl);
@@ -472,7 +580,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
           if (url != null) {
             _currentUrl = url;
             if (_isYouTubeUrl(url)) {
-              _controller?.runJavaScript(
+              _controller.runJavaScript(
                   "window.dispatchEvent(new HashChangeEvent('hashchange'));");
             }
           }
@@ -491,19 +599,21 @@ class _WebViewScreenState extends State<WebViewScreen> {
           _updateCanGoBack();
           await _injectAll(url);
           try {
-            _cache.cachePage(url, await _controller?.getTitle() ?? 'TV');
+            _cache.cachePage(url, await _controller.getTitle() ?? 'TV');
           } catch (_) {}
         },
         onWebResourceError: (WebResourceError error) {
-          if ((error.isForMainFrame ?? false) && error.errorCode != -999) {
-            debugPrint('WV: ${error.description}');
-            _loadTimer?.cancel();
-            if (mounted && _loading) {
-              setState(() {
-                _loading = false;
-                _loadFailed = true;
-              });
-              _scheduleAutoRetry();
+          if (error.isForMainFrame ?? false) {
+            if (error.errorCode != -999) {
+              debugPrint('WV: ${error.description}');
+              _loadTimer?.cancel();
+              if (mounted && _loading) {
+                setState(() {
+                  _loading = false;
+                  _loadFailed = true;
+                });
+                _scheduleAutoRetry();
+              }
             }
           }
         },
@@ -531,46 +641,24 @@ class _WebViewScreenState extends State<WebViewScreen> {
         },
       ));
 
-    // PENTING: simpan controller secara sinkron sebelum frame pertama build
+    await controller.setUserAgent(_activeUA);
+    await controller.loadRequest(Uri.parse('https://www.youtube.com/tv'));
+
+    if (widget.config.webview.clearCacheOnStart) {
+      _cache.clearCache(controller);
+    } else {
+      _cache.enableWebViewCache(controller);
+    }
+
     _controller = controller;
-
-    // Baru lakukan operasi async setelah controller terpasang
-    _configureAndLoad(controller);
-
+    _startWatchdog();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _focusNode.requestFocus();
     });
   }
 
-  Future<void> _configureAndLoad(WebViewController controller) async {
-    try {
-      if (widget.config.webview.clearCookiesOnStart) {
-        await WebViewCookieManager().clearCookies();
-      }
-      await controller.setUserAgent(_activeUA);
-      if (widget.config.webview.clearCacheOnStart) {
-        _cache.clearCache(controller);
-      } else {
-        _cache.enableWebViewCache(controller);
-      }
-      _startWatchdog();
-      await controller.loadRequest(Uri.parse('https://www.youtube.com/tv'));
-    } catch (e) {
-      debugPrint('Gagal konfigurasi WebView: $e');
-      if (mounted) {
-        setState(() {
-          _loading = false;
-          _loadFailed = true;
-        });
-        _scheduleAutoRetry();
-      }
-    }
-  }
-
   Future<void> _updateCanGoBack() async {
-    final c = _controller;
-    if (c == null) return;
-    final can = await c.canGoBack();
+    final can = await _controller.canGoBack();
     if (mounted && can != _canGoBack) setState(() => _canGoBack = can);
   }
 
@@ -585,75 +673,74 @@ class _WebViewScreenState extends State<WebViewScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final controller = _controller;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
-        await _handleExitRequest();
+        if (_isYouTubeUrl(_currentUrl)) {
+          await _handleTvBack();
+        } else {
+          await _handleExitRequest();
+        }
       },
       child: Scaffold(
         backgroundColor: Colors.black,
-        body: controller == null
-            ? const Center(
-                child: CircularProgressIndicator(color: Colors.redAccent),
-              )
-            : Stack(
-                children: [
-                  SizedBox.expand(
-                    child: Focus(
-                      focusNode: _focusNode,
-                      autofocus: true,
-                      onKeyEvent: _onKey,
-                      child: ExcludeFocus(
-                        child: WebViewWidget(controller: controller),
-                      ),
+        body: Stack(
+          children: [
+            SizedBox.expand(
+              child: Focus(
+                focusNode: _focusNode,
+                autofocus: true,
+                onKeyEvent: _onKey,
+                child: ExcludeFocus(
+                  child: WebViewWidget(controller: _controller),
+                ),
+              ),
+            ),
+            if (_loading)
+              const Positioned.fill(
+                child: ColoredBox(
+                  color: Colors.black,
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        CircularProgressIndicator(color: Colors.redAccent),
+                        SizedBox(height: 16),
+                        Text(
+                          'Memuat YouTube TV...',
+                          style: TextStyle(color: Colors.white, fontSize: 16),
+                        ),
+                      ],
                     ),
                   ),
-                  if (_loading)
-                    const Positioned.fill(
-                      child: ColoredBox(
-                        color: Colors.black,
-                        child: Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              CircularProgressIndicator(color: Colors.redAccent),
-                              SizedBox(height: 16),
-                              Text(
-                                'Memuat YouTube TV...',
-                                style: TextStyle(color: Colors.white, fontSize: 16),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  if (_loadFailed)
-                    const Positioned.fill(
-                      child: ColoredBox(
-                        color: Colors.black,
-                        child: Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                'Gagal memuat YouTube TV',
-                                style: TextStyle(color: Colors.white, fontSize: 18),
-                              ),
-                              SizedBox(height: 12),
-                              Text(
-                                'Tekan OK pada remote atau tunggu beberapa saat untuk mencoba lagi',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(color: Colors.white70, fontSize: 14),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
+                ),
               ),
+            if (_loadFailed)
+              Positioned.fill(
+                child: ColoredBox(
+                  color: Colors.black,
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: const [
+                        Text(
+                          'Gagal memuat YouTube TV',
+                          style: TextStyle(color: Colors.white, fontSize: 18),
+                        ),
+                        SizedBox(height: 12),
+                        Text(
+                          'Tekan OK pada remote atau tunggu beberapa saat untuk mencoba lagi',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: Colors.white70, fontSize: 14),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
