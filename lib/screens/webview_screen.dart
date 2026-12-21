@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -48,19 +47,23 @@ class _WebViewScreenState extends State<WebViewScreen> {
     Icons.aspect_ratio,
   ];
 
-  bool _sponsorEnabled = true;
-  String? _lastVideoId;
-  List<List<double>> _lastSegments = [];
+  String? _userScriptCache;
+  String _currentUrl = '';
 
   String get _currentUA =>
       _uaMode == 0 ? _tvUA : (_uaMode == 1 ? _desktopUA : _mobileUA);
-
   String get _uaLabel =>
       _uaMode == 0 ? 'TV' : (_uaMode == 1 ? 'Desktop' : 'HP');
-
   IconData get _uaIcon => _uaMode == 0
       ? Icons.tv
       : (_uaMode == 1 ? Icons.desktop_windows : Icons.phone_android);
+
+  bool get _isTvMode => _uaMode == 0;
+
+  bool _isYouTubeUrl(String url) {
+    final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+    return host.endsWith('youtube.com') || host == 'youtu.be';
+  }
 
   @override
   void initState() {
@@ -110,75 +113,17 @@ class _WebViewScreenState extends State<WebViewScreen> {
   Future<void> _cycleUA() async {
     setState(() => _uaMode = (_uaMode + 1) % 3);
     await _controller.setUserAgent(_currentUA);
-    if (_uaMode == 0) {
+    if (_uaMode == 0 && _isYouTubeUrl(_currentUrl)) {
       await _controller.loadRequest(Uri.parse('https://www.youtube.com/tv'));
     } else {
       await _controller.reload();
     }
   }
 
-  Future<void> _toggleSponsor() async {
-    setState(() => _sponsorEnabled = !_sponsorEnabled);
+  Future<void> _openSettings() async {
     try {
       await _controller.runJavaScript(
-          'window.__sponsorSkip && window.__sponsorSkip.setEnabled($_sponsorEnabled);');
-    } catch (_) {}
-  }
-
-  String? _extractYouTubeId(String url) {
-    try {
-      final uri = Uri.parse(url);
-      final host = uri.host.toLowerCase();
-      if (host.endsWith('youtube.com')) {
-        if (uri.path == '/watch') return uri.queryParameters['v'];
-        if (uri.path.startsWith('/shorts/') && uri.pathSegments.length > 1) {
-          return uri.pathSegments[1];
-        }
-        if (uri.path.startsWith('/embed/') && uri.pathSegments.length > 1) {
-          return uri.pathSegments[1];
-        }
-      } else if (host == 'youtu.be') {
-        return uri.pathSegments.isNotEmpty ? uri.pathSegments.first : null;
-      }
-    } catch (_) {}
-    return null;
-  }
-
-  Future<List<List<double>>> _fetchSponsorSegments(String videoId) async {
-    final client = HttpClient();
-    try {
-      final uri = Uri.parse(
-          'https://sponsor.ajay.app/api/skipSegments?videoID=$videoId&categories=%5B%22sponsor%22%2C%22selfpromo%22%2C%22interaction%22%5D');
-      final req = await client.getUrl(uri);
-      final resp = await req.close();
-      if (resp.statusCode != 200) return [];
-      final body = await resp.transform(utf8.decoder).join();
-      final list = jsonDecode(body) as List;
-      return list.map((e) {
-        final seg = e['segment'] as List;
-        return [(seg[0] as num).toDouble(), (seg[1] as num).toDouble()];
-      }).toList();
-    } catch (_) {
-      return [];
-    } finally {
-      client.close();
-    }
-  }
-
-  Future<void> _handleYouTubeUrl(String? url) async {
-    if (url == null) return;
-    final id = _extractYouTubeId(url);
-    if (id == null) return;
-    if (id != _lastVideoId) {
-      _lastVideoId = id;
-      _lastSegments = await _fetchSponsorSegments(id);
-      debugPrint('SponsorBlock [$id]: ${_lastSegments.length} segmen');
-    }
-    try {
-      await _controller.runJavaScript(
-          'window.__sponsorSkip && window.__sponsorSkip.setSegments(${jsonEncode(_lastSegments)});');
-      await _controller.runJavaScript(
-          'window.__sponsorSkip && window.__sponsorSkip.setEnabled($_sponsorEnabled);');
+          'if (window.modernUI) { window.modernUI(); }');
     } catch (_) {}
   }
 
@@ -186,8 +131,8 @@ class _WebViewScreenState extends State<WebViewScreen> {
     final css = _fitMode == 0
         ? 'video{object-fit:contain!important;max-width:100vw!important;max-height:100vh!important;}iframe{object-fit:contain!important;}'
         : _fitMode == 1
-            ? 'video{object-fit:cover!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;}iframe{width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;object-fit:cover!important;}.player,.video-player,.jwplayer,.video-js,#player,#video-player{width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;}'
-            : 'video{object-fit:fill!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;}iframe{width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;object-fit:fill!important;}.player,.video-player,.jwplayer,.video-js,#player,#video-player{width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;}';
+            ? 'video{object-fit:cover!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;}iframe{width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;object-fit:cover!important;}'
+            : 'video{object-fit:fill!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;}iframe{width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;object-fit:fill!important;}';
     final js =
         '(function(){var id="webwrap-fit-style";var old=document.getElementById(id);if(old)old.remove();var s=document.createElement("style");s.id=id;s.innerHTML=${jsonEncode(css)};document.head.appendChild(s);})();';
     try {
@@ -195,34 +140,125 @@ class _WebViewScreenState extends State<WebViewScreen> {
     } catch (_) {}
   }
 
-  Future<void> _injectAll() async {
+  Future<void> _injectEarlyAdPatch() async {
+    const js = r'''
+(function(){
+  if (window.__earlyAdPatch) return;
+  window.__earlyAdPatch = true;
+  var orig = JSON.parse;
+  JSON.parse = function() {
+    var r = orig.apply(this, arguments);
+    try {
+      if (r) {
+        if (r.adPlacements) r.adPlacements = [];
+        if (r.playerAds) r.playerAds = false;
+        if (r.adSlots) r.adSlots = [];
+      }
+    } catch(e){}
+    return r;
+  };
+})();
+''';
+    try {
+      await _controller.runJavaScript(js);
+    } catch (_) {}
+  }
+
+  Future<void> _injectPolyfillsAndUserScript() async {
+    const polyfills = r'''
+(function(){
+  if (!window.NetworkBridge) {
+    window.NetworkBridge = {
+      fetch: function(url, videoID) {
+        if (window.NetworkBridgeChannel) {
+          window.NetworkBridgeChannel.postMessage(JSON.stringify({url: url, videoID: videoID}));
+        }
+      }
+    };
+  }
+  if (!window.ExitBridge) {
+    window.ExitBridge = {
+      onExitCalled: function() {
+        if (window.ExitBridgeChannel) window.ExitBridgeChannel.postMessage('exit');
+      }
+    };
+  }
+  if (!window.__tubeSendKey) {
+    window.__tubeSendKey = function(key, code, keyCode) {
+      function fire(type) {
+        var ev = new KeyboardEvent(type, { key: key, code: code, bubbles: true, cancelable: true });
+        try {
+          Object.defineProperty(ev, 'keyCode', { get: function(){ return keyCode; } });
+          Object.defineProperty(ev, 'which', { get: function(){ return keyCode; } });
+        } catch(e) {}
+        var active = document.activeElement;
+        var target = (active && active !== document.body) ? active : document;
+        target.dispatchEvent(ev);
+      }
+      fire('keydown');
+      setTimeout(function(){ fire('keyup'); }, 40);
+    };
+  }
+})();
+''';
+    try {
+      await _controller.runJavaScript(polyfills);
+    } catch (_) {}
+
+    if (_userScriptCache == null) {
+      try {
+        _userScriptCache = await rootBundle.loadString('assets/userscripts.js');
+      } catch (e) {
+        debugPrint('Gagal membaca assets/userscripts.js: $e');
+        return;
+      }
+    }
+
+    final wrapped = '''
+(function(){
+  if (window.__notubetvInjected) return;
+  window.__notubetvInjected = true;
+  try {
+    ${_userScriptCache!}
+  } catch (e) {
+    console.error('UserScript error', e);
+  }
+})();
+''';
+    try {
+      await _controller.runJavaScript(wrapped);
+    } catch (e) {
+      debugPrint('Gagal menyuntikkan userscript: $e');
+    }
+  }
+
+  Future<void> _injectGeneralAdBlock() async {
     const js = r'''
 (function() {
-  if (!window.__adBlockActive) {
-    window.__adBlockActive = true;
-    window.open = function() {
-      return {
-        closed: false, focus: function(){}, blur: function(){},
-        close: function(){ this.closed = true; },
-        location: { href: '', replace: function(){}, assign: function(){} },
-        document: { open: function(){}, write: function(){}, close: function(){} }
-      };
+  if (window.__adBlockActive) return;
+  window.__adBlockActive = true;
+  window.open = function() {
+    return {
+      closed: false, focus: function(){}, blur: function(){},
+      close: function(){ this.closed = true; },
+      location: { href: '', replace: function(){}, assign: function(){} },
+      document: { open: function(){}, write: function(){}, close: function(){} }
     };
-    window.alert = function(){};
-    window.confirm = function(){ return false; };
-    setInterval(function() {
-      var sels = ['iframe[src*="doubleclick"]','iframe[src*="exoclick"]','iframe[src*="popunder"]','ins.adsbygoogle','div[id*="google_ads"]'];
-      sels.forEach(function(s){ try{ document.querySelectorAll(s).forEach(function(el){ el.remove(); }); }catch(e){} });
-      try {
-        document.querySelectorAll('iframe').forEach(function(f){
-          var allow = f.getAttribute('allow') || '';
-          if (allow.indexOf('autoplay') === -1) {
-            f.setAttribute('allow', (allow + '; autoplay; encrypted-media; fullscreen; picture-in-picture').trim());
-          }
-        });
-      } catch(e){}
-    }, 1000);
-  }
+  };
+  window.alert = function(){};
+  window.confirm = function(){ return false; };
+  setInterval(function() {
+    var sels = ['iframe[src*="doubleclick"]','iframe[src*="exoclick"]','iframe[src*="popunder"]','ins.adsbygoogle','div[id*="google_ads"]'];
+    sels.forEach(function(s){ try{ document.querySelectorAll(s).forEach(function(el){ el.remove(); }); }catch(e){} });
+    try {
+      document.querySelectorAll('iframe').forEach(function(f){
+        var allow = f.getAttribute('allow') || '';
+        if (allow.indexOf('autoplay') === -1) {
+          f.setAttribute('allow', (allow + '; autoplay; encrypted-media; fullscreen; picture-in-picture').trim());
+        }
+      });
+    } catch(e){}
+  }, 1000);
 
   function getFocusable() {
     var sel = 'a[href],button,video,[tabindex],[role="button"],[onclick],.btn';
@@ -231,122 +267,70 @@ class _WebViewScreenState extends State<WebViewScreen> {
       var r = el.getBoundingClientRect();
       var s = window.getComputedStyle(el);
       return r.width > 10 && r.height > 10 && s.display != 'none' && s.visibility != 'hidden' && s.opacity != '0';
-    }).sort(function(a, b){
-      var re = /play|putar|tonton|resume|lanjut/i;
-      var aT = (a.innerText||'')+' '+(a.getAttribute('aria-label')||'')+' '+(a.title||'')+' '+(a.className||'');
-      var bT = (b.innerText||'')+' '+(b.getAttribute('aria-label')||'')+' '+(b.title||'')+' '+(b.className||'');
-      return (re.test(bT)?1:0) - (re.test(aT)?1:0);
     });
   }
-
-  function forcePlay() {
-    var videos = Array.prototype.slice.call(document.querySelectorAll('video'));
-    var video = videos.find(function(v){ return v.offsetWidth > 50 || v.readyState > 0 || v.currentSrc; }) || videos[0];
-    if (video) {
-      video.style.setProperty('z-index', '2147483647', 'important');
-      video.style.setProperty('position', 'relative', 'important');
-      video.style.setProperty('opacity', '1', 'important');
-      video.style.setProperty('visibility', 'visible', 'important');
-      video.style.setProperty('display', 'block', 'important');
-      video.setAttribute('playsinline', 'true');
-      video.setAttribute('webkit-playsinline', 'true');
-      video.setAttribute('preload', 'auto');
-      video.controls = true;
-      var p = video.play();
-      if (p && p.catch) {
-        p.catch(function(){
-          video.muted = true;
-          var p2 = video.play();
-          if (p2 && p2.then) p2.then(function(){ setTimeout(function(){ video.muted = false; }, 300); }).catch(function(){});
-        });
-      }
-      return true;
-    }
-    var playBtn = document.querySelector('button.vds-play-button,button[aria-label*="Play" i],[data-testid="play-button"],.play-button,.vjs-big-play-button,.jw-display-icon-display,button[title*="Play" i]');
-    if (playBtn) { playBtn.click(); return true; }
-    return false;
-  }
-
-  function move(dir) {
-    var list = getFocusable();
-    if (!list.length) {
-      if (dir == 'up') window.scrollBy({top:-200,behavior:'smooth'});
-      if (dir == 'down') window.scrollBy({top:200,behavior:'smooth'});
-      if (dir == 'left') window.scrollBy({left:-200,behavior:'smooth'});
-      if (dir == 'right') window.scrollBy({left:200,behavior:'smooth'});
-      return;
-    }
-    var cur = document.activeElement;
-    if (!cur || list.indexOf(cur) == -1) { list[0].focus(); list[0].scrollIntoView({block:'center',behavior:'smooth'}); return; }
-    var cr = cur.getBoundingClientRect();
-    var cx = cr.left + cr.width / 2;
-    var cy = cr.top + cr.height / 2;
-    var best = null, bestScore = 1e9;
-    list.forEach(function(el){
-      if (el == cur) return;
-      var r = el.getBoundingClientRect();
-      var x = r.left + r.width / 2, y = r.top + r.height / 2;
-      var dx = x - cx, dy = y - cy, ok = false;
-      if (dir == 'down' && dy > 10 && Math.abs(dx) < Math.abs(dy) * 2.5) ok = true;
-      if (dir == 'up' && dy < -10 && Math.abs(dx) < Math.abs(dy) * 2.5) ok = true;
-      if (dir == 'right' && dx > 10 && Math.abs(dy) < Math.abs(dx) * 2.5) ok = true;
-      if (dir == 'left' && dx < -10 && Math.abs(dy) < Math.abs(dx) * 2.5) ok = true;
-      if (ok) { var d = Math.sqrt(dx*dx + dy*dy); if (d < bestScore) { bestScore = d; best = el; } }
-    });
-    if (best) { best.focus(); best.scrollIntoView({block:'center',inline:'center',behavior:'smooth'}); }
-    else {
-      if (dir == 'up') window.scrollBy({top:-200,behavior:'smooth'});
-      if (dir == 'down') window.scrollBy({top:200,behavior:'smooth'});
-      if (dir == 'left') window.scrollBy({left:-200,behavior:'smooth'});
-      if (dir == 'right') window.scrollBy({left:200,behavior:'smooth'});
-    }
-  }
-
-  function select() {
-    if (forcePlay()) return;
-    var el = document.activeElement;
-    if (!el || el == document.body) { var list = getFocusable(); if (list.length) el = list[0]; }
-    if (el) { try { el.click(); } catch(e){} }
-  }
-
-  function getActiveCenter() {
-    var el = document.activeElement;
-    if (!el || el == document.body || el.tagName === 'INPUT') return null;
-    var r = el.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0) return null;
-    return {x: r.left + r.width / 2, y: r.top + r.height / 2};
-  }
-
-  window.__tvNav = { move: move, select: select, forcePlay: forcePlay, getFocusable: getFocusable, getActiveCenter: getActiveCenter };
-
-  if (!window.__sponsorSkip) {
-    window.__sponsorSkip = {
-      enabled: true,
-      segments: [],
-      setSegments: function(s) { this.segments = s || []; },
-      setEnabled: function(e) { this.enabled = !!e; }
-    };
-    setInterval(function() {
-      if (!window.__sponsorSkip.enabled) return;
-      var segs = window.__sponsorSkip.segments;
-      if (!segs || !segs.length) return;
+  window.__tvNav = {
+    move: function(dir) {
+      var list = getFocusable();
+      if (!list.length) return;
+      var cur = document.activeElement;
+      if (!cur || list.indexOf(cur) == -1) { list[0].focus(); return; }
+      var cr = cur.getBoundingClientRect();
+      var cx = cr.left + cr.width / 2, cy = cr.top + cr.height / 2;
+      var best = null, bestScore = 1e9;
+      list.forEach(function(el){
+        if (el == cur) return;
+        var r = el.getBoundingClientRect();
+        var x = r.left + r.width / 2, y = r.top + r.height / 2;
+        var dx = x - cx, dy = y - cy, ok = false;
+        if (dir == 'down' && dy > 10 && Math.abs(dx) < Math.abs(dy) * 2.5) ok = true;
+        if (dir == 'up' && dy < -10 && Math.abs(dx) < Math.abs(dy) * 2.5) ok = true;
+        if (dir == 'right' && dx > 10 && Math.abs(dy) < Math.abs(dx) * 2.5) ok = true;
+        if (dir == 'left' && dx < -10 && Math.abs(dy) < Math.abs(dx) * 2.5) ok = true;
+        if (ok) { var d = Math.sqrt(dx*dx + dy*dy); if (d < bestScore) { bestScore = d; best = el; } }
+      });
+      if (best) best.focus();
+    },
+    select: function() {
+      var el = document.activeElement;
+      if (el && el !== document.body) { try { el.click(); } catch(e){} }
+    },
+    forcePlay: function() {
       var v = document.querySelector('video');
-      if (!v) return;
-      var t = v.currentTime;
-      for (var i = 0; i < segs.length; i++) {
-        var s = segs[i];
-        if (t >= s[0] && t < s[1]) { v.currentTime = s[1]; break; }
-      }
-    }, 300);
-  }
+      if (!v) return false;
+      var p = v.play();
+      if (p && p.catch) p.catch(function(){ v.muted = true; v.play().catch(function(){}); });
+      return true;
+    },
+    getActiveCenter: function() {
+      var el = document.activeElement;
+      if (!el || el === document.body || el.tagName === 'INPUT') return null;
+      var r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return null;
+      return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+    }
+  };
 })();
 ''';
     try {
       await _controller.runJavaScript(js);
-      await _applyFit();
-    } catch (e) {
-      debugPrint('Inject: $e');
+    } catch (_) {}
+  }
+
+  Future<void> _injectAll(String url) async {
+    if (_isYouTubeUrl(url)) {
+      await _injectPolyfillsAndUserScript();
+    } else {
+      await _injectGeneralAdBlock();
     }
+    await _applyFit();
+  }
+
+  Future<void> _sendTvKey(String key, String code, int keyCode) async {
+    try {
+      await _controller.runJavaScript(
+          'window.__tubeSendKey && window.__tubeSendKey("$key","$code",$keyCode);');
+    } catch (_) {}
   }
 
   Future<void> _trustedTap() async {
@@ -374,7 +358,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
     } catch (e) {
       debugPrint('Tap: $e');
     }
-    _controller.runJavaScript('window.__tvNav&&window.__tvNav.select();');
+    _controller.runJavaScript('window.__tvNav && window.__tvNav.select();');
   }
 
   Future<bool> _showExitDialog(BuildContext ctx) async {
@@ -384,7 +368,8 @@ class _WebViewScreenState extends State<WebViewScreen> {
       builder: (c) => AlertDialog(
         backgroundColor: const Color(0xFF1E1E1E),
         title: const Text('Keluar Aplikasi?', style: TextStyle(color: Colors.white)),
-        content: const Text('Apakah Anda yakin ingin keluar dari aplikasi?', style: TextStyle(color: Colors.white70)),
+        content: const Text('Apakah Anda yakin ingin keluar dari aplikasi?',
+            style: TextStyle(color: Colors.white70)),
         actions: [
           TextButton(
             autofocus: true,
@@ -417,45 +402,75 @@ class _WebViewScreenState extends State<WebViewScreen> {
       return KeyEventResult.ignored;
     }
     final k = event.logicalKey;
-    if (k == LogicalKeyboardKey.escape || k == LogicalKeyboardKey.browserBack) {
+
+    if (k == LogicalKeyboardKey.escape ||
+        k == LogicalKeyboardKey.browserBack ||
+        k == LogicalKeyboardKey.goBack) {
       _handleExitRequest();
-      return KeyEventResult.handled;
-    }
-    if (k == LogicalKeyboardKey.keyF || k == LogicalKeyboardKey.contextMenu || k == LogicalKeyboardKey.info) {
-      _cycleFit();
       return KeyEventResult.handled;
     }
     if (k == LogicalKeyboardKey.keyD) {
       _cycleUA();
       return KeyEventResult.handled;
     }
-    if (k == LogicalKeyboardKey.keyS) {
-      _toggleSponsor();
+    if (k == LogicalKeyboardKey.keyF || k == LogicalKeyboardKey.info) {
+      _cycleFit();
       return KeyEventResult.handled;
     }
-    if (k == LogicalKeyboardKey.arrowUp) {
-      _controller.runJavaScript('window.__tvNav&&window.__tvNav.move("up");');
+    if (k == LogicalKeyboardKey.keyM || k == LogicalKeyboardKey.contextMenu) {
+      _openSettings();
       return KeyEventResult.handled;
     }
-    if (k == LogicalKeyboardKey.arrowDown) {
-      _controller.runJavaScript('window.__tvNav&&window.__tvNav.move("down");');
-      return KeyEventResult.handled;
-    }
-    if (k == LogicalKeyboardKey.arrowLeft) {
-      _controller.runJavaScript('window.__tvNav&&window.__tvNav.move("left");');
-      return KeyEventResult.handled;
-    }
-    if (k == LogicalKeyboardKey.arrowRight) {
-      _controller.runJavaScript('window.__tvNav&&window.__tvNav.move("right");');
-      return KeyEventResult.handled;
-    }
-    if (k == LogicalKeyboardKey.enter ||
-        k == LogicalKeyboardKey.select ||
-        k == LogicalKeyboardKey.numpadEnter ||
-        k == LogicalKeyboardKey.gameButtonA ||
-        k == LogicalKeyboardKey.mediaPlayPause) {
-      _trustedTap();
-      return KeyEventResult.handled;
+
+    if (_isTvMode && _isYouTubeUrl(_currentUrl)) {
+      if (k == LogicalKeyboardKey.arrowUp) {
+        _sendTvKey('ArrowUp', 'ArrowUp', 38);
+        return KeyEventResult.handled;
+      }
+      if (k == LogicalKeyboardKey.arrowDown) {
+        _sendTvKey('ArrowDown', 'ArrowDown', 40);
+        return KeyEventResult.handled;
+      }
+      if (k == LogicalKeyboardKey.arrowLeft) {
+        _sendTvKey('ArrowLeft', 'ArrowLeft', 37);
+        return KeyEventResult.handled;
+      }
+      if (k == LogicalKeyboardKey.arrowRight) {
+        _sendTvKey('ArrowRight', 'ArrowRight', 39);
+        return KeyEventResult.handled;
+      }
+      if (k == LogicalKeyboardKey.enter ||
+          k == LogicalKeyboardKey.select ||
+          k == LogicalKeyboardKey.numpadEnter ||
+          k == LogicalKeyboardKey.gameButtonA) {
+        _sendTvKey('Enter', 'Enter', 13);
+        return KeyEventResult.handled;
+      }
+    } else {
+      if (k == LogicalKeyboardKey.arrowUp) {
+        _controller.runJavaScript('window.__tvNav&&window.__tvNav.move("up");');
+        return KeyEventResult.handled;
+      }
+      if (k == LogicalKeyboardKey.arrowDown) {
+        _controller.runJavaScript('window.__tvNav&&window.__tvNav.move("down");');
+        return KeyEventResult.handled;
+      }
+      if (k == LogicalKeyboardKey.arrowLeft) {
+        _controller.runJavaScript('window.__tvNav&&window.__tvNav.move("left");');
+        return KeyEventResult.handled;
+      }
+      if (k == LogicalKeyboardKey.arrowRight) {
+        _controller.runJavaScript('window.__tvNav&&window.__tvNav.move("right");');
+        return KeyEventResult.handled;
+      }
+      if (k == LogicalKeyboardKey.enter ||
+          k == LogicalKeyboardKey.select ||
+          k == LogicalKeyboardKey.numpadEnter ||
+          k == LogicalKeyboardKey.gameButtonA ||
+          k == LogicalKeyboardKey.mediaPlayPause) {
+        _trustedTap();
+        return KeyEventResult.handled;
+      }
     }
     return KeyEventResult.ignored;
   }
@@ -482,11 +497,51 @@ class _WebViewScreenState extends State<WebViewScreen> {
   String _resolveStartUrl(String url) {
     if (_uaMode == 0) {
       final uri = Uri.tryParse(url);
-      if (uri != null && uri.host.contains('youtube.com') && (uri.path == '/' || uri.path.isEmpty)) {
+      if (uri != null &&
+          uri.host.contains('youtube.com') &&
+          (uri.path == '/' || uri.path.isEmpty)) {
         return 'https://www.youtube.com/tv';
       }
     }
     return url;
+  }
+
+  Future<void> _onNetworkBridgeMessage(String message) async {
+    try {
+      final map = jsonDecode(message) as Map<String, dynamic>;
+      final url = map['url'] as String;
+      final videoID = map['videoID'] as String?;
+      final client = HttpClient();
+      var payload = {'segments': <dynamic>[]};
+      try {
+        final req = await client.getUrl(Uri.parse(url));
+        final resp = await req.close();
+        if (resp.statusCode == 200) {
+          final body = await resp.transform(utf8.decoder).join();
+          final data = jsonDecode(body);
+          if (data is List) {
+            for (final item in data) {
+              if (item is Map && item['videoID'] == videoID) {
+                payload = Map<String, dynamic>.from(item);
+                break;
+              }
+            }
+          } else if (data is Map && data['segments'] != null) {
+            payload = Map<String, dynamic>.from(data);
+          }
+        }
+      } catch (_) {
+      } finally {
+        client.close();
+      }
+      final payloadStr = jsonEncode(payload);
+      final jsArg = jsonEncode(payloadStr);
+      await _controller.runJavaScript(
+          'window.onNetworkBridgeResponse && window.onNetworkBridgeResponse($jsArg);');
+    } catch (_) {
+      await _controller.runJavaScript(
+          'window.onNetworkBridgeResponse && window.onNetworkBridgeResponse("{\\"segments\\":[]}");');
+    }
   }
 
   void _initWebView() {
@@ -506,7 +561,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
         WebViewController.fromPlatformCreationParams(params);
 
     if (controller.platform is AndroidWebViewController) {
-      AndroidWebViewController.enableDebugging(kDebugMode);
+      AndroidWebViewController.enableDebugging(false);
       (controller.platform as AndroidWebViewController)
           .setMediaPlaybackRequiresUserGesture(
         !widget.config.webview.allowMediaPlayback,
@@ -525,14 +580,39 @@ class _WebViewScreenState extends State<WebViewScreen> {
           : JavaScriptMode.disabled)
       ..setBackgroundColor(Colors.black)
       ..setUserAgent(_currentUA)
+      ..addJavaScriptChannel(
+        'NetworkBridgeChannel',
+        onMessageReceived: (JavascriptMessage msg) {
+          _onNetworkBridgeMessage(msg.message);
+        },
+      )
+      ..addJavaScriptChannel(
+        'ExitBridgeChannel',
+        onMessageReceived: (JavascriptMessage msg) {
+          if (msg.message == 'exit') _handleExitRequest();
+        },
+      )
       ..setNavigationDelegate(NavigationDelegate(
         onProgress: (int progress) {},
-        onPageStarted: (String url) => _cache.saveLastUrl(url),
-        onUrlChange: (UrlChange change) => _handleYouTubeUrl(change.url),
+        onPageStarted: (String url) {
+          _currentUrl = url;
+          _cache.saveLastUrl(url);
+          if (_isYouTubeUrl(url)) _injectEarlyAdPatch();
+        },
+        onUrlChange: (UrlChange change) {
+          final url = change.url;
+          if (url != null) {
+            _currentUrl = url;
+            if (_isYouTubeUrl(url)) {
+              _controller.runJavaScript(
+                  "window.dispatchEvent(new HashChangeEvent('hashchange'));");
+            }
+          }
+        },
         onPageFinished: (String url) async {
+          _currentUrl = url;
           _updateCanGoBack();
-          await _injectAll();
-          await _handleYouTubeUrl(url);
+          await _injectAll(url);
           try {
             _cache.cachePage(url, await _controller.getTitle() ?? 'Pagina');
           } catch (_) {}
@@ -552,8 +632,11 @@ class _WebViewScreenState extends State<WebViewScreen> {
           if (request.isMainFrame) {
             final uri = Uri.tryParse(request.url);
             if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
-              final target = uri.host.replaceFirst(RegExp(r'^www\.'), '').toLowerCase();
-              final base = baseUri?.host.replaceFirst(RegExp(r'^www\.'), '').toLowerCase();
+              final target =
+                  uri.host.replaceFirst(RegExp(r'^www\.'), '').toLowerCase();
+              final base = baseUri?.host
+                  .replaceFirst(RegExp(r'^www\.'), '')
+                  .toLowerCase();
               if (!_isAllowedHost(target, base)) {
                 debugPrint('Blocked redirect: ${request.url}');
                 return NavigationDecision.prevent;
@@ -597,7 +680,8 @@ class _WebViewScreenState extends State<WebViewScreen> {
     final dx = e.position.dx - _startPos!.dx;
     if (dx > 10 && !_dragging) setState(() => _dragging = true);
     if (_dragging && dx > 0) {
-      setState(() => _dragDist = dx.clamp(0.0, MediaQuery.of(context).size.width));
+      setState(
+          () => _dragDist = dx.clamp(0.0, MediaQuery.of(context).size.width));
     }
   }
 
@@ -676,15 +760,20 @@ class _WebViewScreenState extends State<WebViewScreen> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      _pillButton(icon: _uaIcon, label: _uaLabel, onTap: _cycleUA),
-                      const SizedBox(width: 8),
-                      _pillButton(icon: _fitIcons[_fitMode], label: _fitLabels[_fitMode], onTap: _cycleFit),
+                      _pillButton(
+                          icon: _uaIcon, label: _uaLabel, onTap: _cycleUA),
                       const SizedBox(width: 8),
                       _pillButton(
-                        icon: _sponsorEnabled ? Icons.skip_next : Icons.skip_next_outlined,
-                        label: _sponsorEnabled ? 'SB' : 'SB off',
-                        onTap: _toggleSponsor,
-                      ),
+                          icon: _fitIcons[_fitMode],
+                          label: _fitLabels[_fitMode],
+                          onTap: _cycleFit),
+                      if (_isYouTubeUrl(_currentUrl)) ...[
+                        const SizedBox(width: 8),
+                        _pillButton(
+                            icon: Icons.settings,
+                            label: 'Menu',
+                            onTap: _openSettings),
+                      ],
                     ],
                   ),
                 ),
@@ -696,7 +785,11 @@ class _WebViewScreenState extends State<WebViewScreen> {
     );
   }
 
-  Widget _pillButton({required IconData icon, required String label, required VoidCallback onTap}) {
+  Widget _pillButton({
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+  }) {
     return Material(
       color: Colors.black54,
       borderRadius: BorderRadius.circular(24),
@@ -710,7 +803,14 @@ class _WebViewScreenState extends State<WebViewScreen> {
             children: [
               Icon(icon, color: Colors.white, size: 20),
               const SizedBox(width: 6),
-              Text(label, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+              Text(
+                label,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
             ],
           ),
         ),
