@@ -28,6 +28,29 @@ jobs:
     - name: Install dependencies
       run: flutter pub get
 
+    # Langkah Baru: Paksa Gradle memakai Mirror Maven
+    - name: Konfigurasi Mirror Maven untuk Gradle
+      run: |
+        mkdir -p ~/.gradle/init.d
+        cat << 'EOF' > ~/.gradle/init.d/maven-mirror.gradle
+        allprojects {
+            buildscript {
+                repositories {
+                    maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }
+                    maven { url "https://maven.aliyun.com/repository/public" }
+                    google()
+                    mavenCentral()
+                }
+            }
+            repositories {
+                maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }
+                maven { url "https://maven.aliyun.com/repository/public" }
+                google()
+                mavenCentral()
+            }
+        }
+        EOF
+
     - name: Matikan Android Lint
       run: |
         cat << 'EOF' >> android/build.gradle.kts
