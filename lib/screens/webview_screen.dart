@@ -25,10 +25,8 @@ class _WebViewScreenState extends State<WebViewScreen> {
   late final URLInterceptorService _interceptor;
   final FocusNode _focusNode = FocusNode();
 
-  // UA utama Fire TV: Perangkat tetap AmazonAFTMM / PlayStation 7333
   static const String _tvUA =
       'Mozilla/5.0 (Linux; Android 9; AFTMM Build/PS7233) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/70.0.3538.110 Safari/537.36';
-
   static const String _tvAltUA =
       'Mozilla/5.0 (Linux; Android 12; Amlogic S905X) AppleWebKit/537.36 (KHTML, like Gecko) Cobalt/25.0.0-gold (Generic/Android) Safari/537.36';
 
@@ -44,7 +42,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
   Timer? _loadTimer;
   Timer? _autoRetryTimer;
 
-  // Kalibrasi jeda Back standar
   static const int _bounceMs = 140;
   static const int _fastGapMs = 520;
   static const int _slowGapMs = 900;
@@ -57,7 +54,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
   bool _exitDialogOpen = false;
   int _rootBackCount = 0;
 
-  // Debounce OK/Enter agar 1x tekan = 1x aksi
   DateTime _lastOkAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   bool _isYouTubeUrl(String url) {
@@ -274,6 +270,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
         var hash = location.hash || '';
         var path = location.pathname || '';
 
+        // 1. Deteksi video sedang diputar
         var hasVideo = false;
         var vids = document.querySelectorAll('video');
         for (var i = 0; i < vids.length; i++) {
@@ -289,42 +286,69 @@ class _WebViewScreenState extends State<WebViewScreen> {
           }
         }
 
-        var sidebarSel = 'ytlr-guide, #guide, .ytLrGuide, ytlr-nav-guide';
-        var guideEl = document.querySelector(sidebarSel);
-        var guideWidth = 0;
+        // 2. Deteksi sidebar terbuka secara andal
         var guideOpen = false;
-        if (guideEl) {
-          var gr = guideEl.getBoundingClientRect();
-          var gs = window.getComputedStyle(guideEl);
-          if (gs.display !== 'none' && gs.visibility !== 'hidden' && parseFloat(gs.opacity || '1') > 0.1) {
-            guideWidth = gr.width;
-            if (gr.width > 220 && gr.height > 200) guideOpen = true;
-          }
-        }
-
-        var active = document.activeElement;
-        var activeText = '';
-        var activeIsSidebar = false;
-        if (active) {
-          activeText = ((active.innerText || '') + ' ' + (active.getAttribute('aria-label') || '')).toLowerCase().trim();
-          var ar = active.getBoundingClientRect();
-          var menuWords = ['beranda', 'home', 'login', 'masuk', 'setelan', 'settings', 'telusuri', 'search', 'shorts', 'subscription', 'koleksi', 'musik', 'film', 'game', 'berita', 'olahraga'];
-          if (ar.left < 380 && ar.width < 420 && ar.height < 160) {
-            for (var m = 0; m < menuWords.length; m++) {
-              if (activeText.indexOf(menuWords[m]) !== -1) {
-                activeIsSidebar = true;
-                break;
-              }
+        var guideWidth = 0;
+        var guideSelectors = [
+          'ytlr-guide',
+          'ytlr-nav-guide',
+          'ytlr-guide-renderer',
+          'ytlr-multi-page-menu',
+          '#guide',
+          '.ytLrGuide'
+        ];
+        for (var gsIdx = 0; gsIdx < guideSelectors.length; gsIdx++) {
+          var gel = document.querySelector(guideSelectors[gsIdx]);
+          if (gel) {
+            var gr = gel.getBoundingClientRect();
+            var gst = window.getComputedStyle(gel);
+            if (gr.width > 150 && gr.height > 200 &&
+                gst.display !== 'none' &&
+                gst.visibility !== 'hidden' &&
+                parseFloat(gst.opacity || '1') > 0.1) {
+              guideWidth = gr.width;
+              guideOpen = true;
+              break;
             }
           }
         }
 
+        // Jika selector guide tidak cocok, deteksi lewat teks menu di area kiri layar
+        if (!guideOpen) {
+          var leftMenuWords = [
+            'beranda', 'home', 'telusuri', 'search', 'shorts',
+            'koleksi', 'subscription', 'musik', 'film', 'game',
+            'berita', 'olahraga', 'setelan', 'settings'
+          ];
+          var elems = document.querySelectorAll('ytlr-button, ytlr-list-item, ytlr-item, ytlr-guide-entry-renderer, div, span, a, button');
+          for (var ei = 0; ei < elems.length; ei++) {
+            var el = elems[ei];
+            if (el.children.length > 3) continue;
+            var r = el.getBoundingClientRect();
+            var st = window.getComputedStyle(el);
+            if (r.width < 40 || r.height < 20) continue;
+            if (r.left > 400 || r.top > 1000) continue;
+            if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') < 0.1) continue;
+            var txt = ((el.innerText || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase().trim();
+            if (!txt) continue;
+            for (var mw = 0; mw < leftMenuWords.length; mw++) {
+              if (txt === leftMenuWords[mw] || txt.indexOf(leftMenuWords[mw]) !== -1) {
+                guideOpen = true;
+                guideWidth = Math.max(guideWidth, r.width);
+                break;
+              }
+            }
+            if (guideOpen) break;
+          }
+        }
+
+        // 3. Login screen
         var bodyText = (document.body && document.body.innerText) ? document.body.innerText : '';
         var isLogin = bodyText.indexOf('Selamat datang kembali') !== -1 ||
                       bodyText.indexOf('Login dengan ponsel') !== -1 ||
                       bodyText.indexOf('Sign in') !== -1;
 
-        var hasGuide = (guideOpen || activeIsSidebar) && !isLogin;
+        var hasGuide = guideOpen && !isLogin;
         var isProfile = hasGuide;
         var isWatch = hasVideo || /[?&]v=/.test(hash) || path.indexOf('/watch') !== -1;
 
@@ -334,8 +358,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
           hasVideo: hasVideo,
           guideWidth: guideWidth,
           guideOpen: guideOpen,
-          activeIsSidebar: activeIsSidebar,
-          activeText: activeText,
           hasGuide: hasGuide,
           isProfile: isProfile,
           isLogin: isLogin,
@@ -514,8 +536,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
 
     if (gap <= _fastGapMs) {
       _fastHits.add(now);
-    } else if (gap >= _slowGapMs) {
-      _fastHits.clear();
     } else {
       _fastHits.clear();
     }
@@ -563,11 +583,13 @@ class _WebViewScreenState extends State<WebViewScreen> {
     final wasProfile = before['isProfile'] == true || before['hasGuide'] == true;
     final wasLogin = before['isLogin'] == true;
 
+    // Sidebar/guide terbuka -> tampilkan dialog keluar (jangan kirim Escape)
     if (wasProfile && !wasLogin) {
       await _showExitDialogSafe();
       return;
     }
 
+    // Nonton / beranda -> kirim satu Escape native
     await _sendNativeKey(111);
     await Future.delayed(const Duration(milliseconds: 750));
 
@@ -599,10 +621,9 @@ class _WebViewScreenState extends State<WebViewScreen> {
     }
   }
 
-  // OK/Enter: debounce 300ms, kirim native key 23 sekali saja
   Future<void> _tapOk() async {
     final now = DateTime.now();
-    if (now.difference(_lastOkAt) < const Duration(milliseconds: 300)) {
+    if (now.difference(_lastOkAt) < const Duration(milliseconds: 250)) {
       return;
     }
     _lastOkAt = now;
