@@ -97,8 +97,8 @@ webview:
   # Enable zoom controls
   enable_zoom: false
 
-  # Custom user agent (null = use default)
-  user_agent: null
+  # Custom user agent (disamakan dengan HP Android mobile agar pemutar video sama seperti di HP)
+  user_agent: "Mozilla/5.0 (Linux; Android 13; itel P55) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36"
 
   # Clear cache on app start
   clear_cache_on_start: false
