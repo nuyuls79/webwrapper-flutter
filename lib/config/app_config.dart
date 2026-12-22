@@ -9,6 +9,7 @@ class AppConfig {
   final WebViewConfig webview;
   final NotificationsConfig notifications;
   final List<String> nativeUrlHandlers;
+  final List<SiteConfig> sites;
 
   AppConfig({
     required this.app,
@@ -18,11 +19,35 @@ class AppConfig {
     required this.webview,
     required this.notifications,
     required this.nativeUrlHandlers,
+    required this.sites,
   });
 
   factory AppConfig.fromMap(Map<dynamic, dynamic> map) {
+    final app = AppInfo.fromMap(map['app'] ?? {});
+    final rawSites = map['sites'] as List<dynamic>?;
+
+    List<SiteConfig> sites = [];
+    if (rawSites != null && rawSites.isNotEmpty) {
+      sites = rawSites
+          .whereType<Map<dynamic, dynamic>>()
+          .map((e) => SiteConfig.fromMap(e))
+          .toList();
+    }
+    if (sites.isEmpty) {
+      sites = [
+        SiteConfig(
+          id: 'default',
+          name: app.name,
+          url: app.websiteUrl,
+          mode: 'tv',
+          userAgent: '',
+          userscript: '',
+        ),
+      ];
+    }
+
     return AppConfig(
-      app: AppInfo.fromMap(map['app'] ?? {}),
+      app: app,
       splashScreen: SplashScreenConfig.fromMap(map['splash_screen'] ?? {}),
       theme: ThemeConfig.fromMap(map['theme'] ?? {}),
       offline: OfflineConfig.fromMap(map['offline'] ?? {}),
@@ -32,8 +57,41 @@ class AppConfig {
               ?.map((e) => e.toString())
               .toList() ??
           [],
+      sites: sites,
     );
   }
+}
+
+/// Site entry untuk mode AIO (YouTube TV / LK21, dst.)
+class SiteConfig {
+  final String id;
+  final String name;
+  final String url;
+  final String mode; // "tv" atau "mobile"
+  final String userAgent; // kosong = pakai default mode
+  final String userscript; // path asset, kosong = tidak ada
+
+  SiteConfig({
+    required this.id,
+    required this.name,
+    required this.url,
+    required this.mode,
+    required this.userAgent,
+    required this.userscript,
+  });
+
+  factory SiteConfig.fromMap(Map<dynamic, dynamic> map) {
+    return SiteConfig(
+      id: map['id']?.toString() ?? 'site',
+      name: map['name']?.toString() ?? 'Site',
+      url: map['url']?.toString() ?? 'https://example.com',
+      mode: map['mode']?.toString().toLowerCase() ?? 'tv',
+      userAgent: map['user_agent']?.toString() ?? '',
+      userscript: map['userscript']?.toString() ?? '',
+    );
+  }
+
+  bool get isTv => mode == 'tv';
 }
 
 /// Application information
@@ -81,7 +139,7 @@ class SplashScreenConfig {
 
 /// Theme configuration
 class ThemeConfig {
-  final ThemeMode mode; // system, light, dark
+  final ThemeMode mode;
   final ThemeColors light;
   final ThemeColors dark;
 
@@ -92,7 +150,6 @@ class ThemeConfig {
   });
 
   factory ThemeConfig.fromMap(Map<dynamic, dynamic> map) {
-    // Parse theme mode
     ThemeMode themeMode;
     final modeStr = map['dark_mode']?.toString().toLowerCase();
     switch (modeStr) {
@@ -115,11 +172,9 @@ class ThemeConfig {
     );
   }
 
-  /// Get current theme based on brightness
   ThemeColors getTheme(Brightness brightness) {
     if (mode == ThemeMode.light) return light;
     if (mode == ThemeMode.dark) return dark;
-    // ThemeMode.system
     return brightness == Brightness.dark ? dark : light;
   }
 }
@@ -192,7 +247,6 @@ class OfflineConfig {
     );
   }
 
-  /// Get current colors based on brightness
   OfflineColors getColors(Brightness brightness) {
     return brightness == Brightness.dark ? dark : light;
   }
@@ -293,14 +347,10 @@ Color _parseColor(String? hexString, {Color fallback = Colors.white}) {
   }
 
   try {
-    // Remove # if present
     String colorString = hexString.replaceAll('#', '');
-
-    // Add FF for alpha if not present (6 chars)
     if (colorString.length == 6) {
       colorString = 'FF$colorString';
     }
-
     return Color(int.parse(colorString, radix: 16));
   } catch (e) {
     return fallback;
