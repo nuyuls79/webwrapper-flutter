@@ -25,6 +25,9 @@ class _WebViewScreenState extends State<WebViewScreen> {
   late final URLInterceptorService _interceptor;
   final FocusNode _focusNode = FocusNode();
 
+  static const MethodChannel _nativeChannel =
+      MethodChannel('com.example.webwrap/native_click');
+
   static const String _tvUA =
       'Mozilla/5.0 (Linux; Android 9; AFTMM Build/PS7233) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/70.0.3538.110 Safari/537.36';
   static const String _tvAltUA =
@@ -64,6 +67,12 @@ class _WebViewScreenState extends State<WebViewScreen> {
   @override
   void initState() {
     super.initState();
+    _nativeChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onBackPressed') {
+        _onSystemBack();
+      }
+      return null;
+    });
     _applyTvDisplay();
     _initServices();
     _initWebView();
@@ -270,7 +279,42 @@ class _WebViewScreenState extends State<WebViewScreen> {
         var hash = location.hash || '';
         var path = location.pathname || '';
 
-        // 1. Deteksi video sedang diputar
+        function deepActive() {
+          var el = document.activeElement;
+          while (el && el.shadowRoot && el.shadowRoot.activeElement) {
+            el = el.shadowRoot.activeElement;
+          }
+          return el;
+        }
+
+        function findGuideInShadows(root) {
+          try {
+            var all = root.querySelectorAll('*');
+            for (var i = 0; i < all.length; i++) {
+              var el = all[i];
+              var tag = (el.tagName || '').toLowerCase();
+              if (tag.indexOf('ytlr-guide') !== -1 ||
+                  tag === 'ytlr-nav-guide' ||
+                  tag === 'ytlr-multi-page-menu' ||
+                  tag === 'ytlr-guide-entry-renderer') {
+                var r = el.getBoundingClientRect();
+                var st = window.getComputedStyle(el);
+                if (r.width > 150 && r.height > 200 &&
+                    st.display !== 'none' &&
+                    st.visibility !== 'hidden' &&
+                    parseFloat(st.opacity || '1') > 0.1) {
+                  return true;
+                }
+              }
+              if (el.shadowRoot) {
+                if (findGuideInShadows(el.shadowRoot)) return true;
+              }
+            }
+          } catch(e){}
+          return false;
+        }
+
+        // 1. Video sedang tampil?
         var hasVideo = false;
         var vids = document.querySelectorAll('video');
         for (var i = 0; i < vids.length; i++) {
@@ -286,79 +330,62 @@ class _WebViewScreenState extends State<WebViewScreen> {
           }
         }
 
-        // 2. Deteksi sidebar terbuka secara andal
-        var guideOpen = false;
-        var guideWidth = 0;
-        var guideSelectors = [
-          'ytlr-guide',
-          'ytlr-nav-guide',
-          'ytlr-guide-renderer',
-          'ytlr-multi-page-menu',
-          '#guide',
-          '.ytLrGuide'
-        ];
-        for (var gsIdx = 0; gsIdx < guideSelectors.length; gsIdx++) {
-          var gel = document.querySelector(guideSelectors[gsIdx]);
-          if (gel) {
-            var gr = gel.getBoundingClientRect();
-            var gst = window.getComputedStyle(gel);
-            if (gr.width > 150 && gr.height > 200 &&
-                gst.display !== 'none' &&
-                gst.visibility !== 'hidden' &&
-                parseFloat(gst.opacity || '1') > 0.1) {
-              guideWidth = gr.width;
-              guideOpen = true;
-              break;
-            }
-          }
-        }
+        var bodyText = (document.body && document.body.innerText)
+            ? document.body.innerText.toLowerCase() : '';
 
-        // Jika selector guide tidak cocok, deteksi lewat teks menu di area kiri layar
-        if (!guideOpen) {
-          var leftMenuWords = [
-            'beranda', 'home', 'telusuri', 'search', 'shorts',
-            'koleksi', 'subscription', 'musik', 'film', 'game',
-            'berita', 'olahraga', 'setelan', 'settings'
-          ];
-          var elems = document.querySelectorAll('ytlr-button, ytlr-list-item, ytlr-item, ytlr-guide-entry-renderer, div, span, a, button');
-          for (var ei = 0; ei < elems.length; ei++) {
-            var el = elems[ei];
-            if (el.children.length > 3) continue;
-            var r = el.getBoundingClientRect();
-            var st = window.getComputedStyle(el);
-            if (r.width < 40 || r.height < 20) continue;
-            if (r.left > 400 || r.top > 1000) continue;
-            if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') < 0.1) continue;
-            var txt = ((el.innerText || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase().trim();
-            if (!txt) continue;
-            for (var mw = 0; mw < leftMenuWords.length; mw++) {
-              if (txt === leftMenuWords[mw] || txt.indexOf(leftMenuWords[mw]) !== -1) {
-                guideOpen = true;
-                guideWidth = Math.max(guideWidth, r.width);
-                break;
+        var isLogin = bodyText.indexOf('selamat datang kembali') !== -1 ||
+                      bodyText.indexOf('login dengan ponsel') !== -1 ||
+                      bodyText.indexOf('sign in') !== -1;
+
+        // 2. Label sidebar terlihat?
+        var labels = ['telusuri','beranda','shorts','subscription','koleksi','musik','film','game','berita','olahraga','setelan'];
+        var labelCount = 0;
+        for (var li = 0; li < labels.length; li++) {
+          if (bodyText.indexOf(labels[li]) !== -1) labelCount++;
+        }
+        var sidebarByText = labelCount >= 8;
+
+        // 3. Fokus aktif ada di menu kiri?
+        var activeInSidebar = false;
+        try {
+          var da = deepActive();
+          if (da) {
+            var ar = da.getBoundingClientRect();
+            var at = ((da.innerText || '') + ' ' +
+                ((da.getAttribute && da.getAttribute('aria-label')) || ''))
+                .toLowerCase().trim();
+            var menuWords = ['beranda','home','login','masuk','setelan','settings','telusuri','search','shorts','subscription','koleksi','musik','film','game','berita','olahraga'];
+            if (ar.left < 420 && ar.width < 500 && ar.height < 200) {
+              for (var mw = 0; mw < menuWords.length; mw++) {
+                if (at.indexOf(menuWords[mw]) !== -1) {
+                  activeInSidebar = true;
+                  break;
+                }
               }
             }
-            if (guideOpen) break;
           }
-        }
+        } catch(e){}
 
-        // 3. Login screen
-        var bodyText = (document.body && document.body.innerText) ? document.body.innerText : '';
-        var isLogin = bodyText.indexOf('Selamat datang kembali') !== -1 ||
-                      bodyText.indexOf('Login dengan ponsel') !== -1 ||
-                      bodyText.indexOf('Sign in') !== -1;
+        // 4. Guide di Shadow DOM?
+        var guideByShadow = findGuideInShadows(document);
 
-        var hasGuide = guideOpen && !isLogin;
-        var isProfile = hasGuide;
-        var isWatch = hasVideo || /[?&]v=/.test(hash) || path.indexOf('/watch') !== -1;
+        var sidebarOpen = !isLogin &&
+            (sidebarByText || activeInSidebar || guideByShadow);
+
+        var isProfile = sidebarOpen;
+        var isWatch = hasVideo || /[?&]v=/.test(hash) ||
+            path.indexOf('/watch') !== -1;
 
         return JSON.stringify({
           hash: hash,
           path: path,
           hasVideo: hasVideo,
-          guideWidth: guideWidth,
-          guideOpen: guideOpen,
-          hasGuide: hasGuide,
+          sidebarOpen: sidebarOpen,
+          sidebarByText: sidebarByText,
+          activeInSidebar: activeInSidebar,
+          guideByShadow: guideByShadow,
+          labelCount: labelCount,
+          hasGuide: sidebarOpen,
           isProfile: isProfile,
           isLogin: isLogin,
           isWatch: isWatch
@@ -451,8 +478,8 @@ class _WebViewScreenState extends State<WebViewScreen> {
 
   Future<void> _sendNativeKey(int keyCode) async {
     try {
-      final ok = await const MethodChannel('com.example.webwrap/native_click')
-          .invokeMethod('sendKey', {'keyCode': keyCode});
+      final ok = await _nativeChannel.invokeMethod(
+          'sendKey', {'keyCode': keyCode});
       if (ok == true) return;
     } catch (e) {
       debugPrint('Native key gagal: $e');
@@ -580,11 +607,13 @@ class _WebViewScreenState extends State<WebViewScreen> {
 
     final before = await _getBackState();
     final wasWatch = before['isWatch'] == true || before['hasVideo'] == true;
-    final wasProfile = before['isProfile'] == true || before['hasGuide'] == true;
+    final wasSidebar = before['sidebarOpen'] == true ||
+        before['isProfile'] == true ||
+        before['hasGuide'] == true;
     final wasLogin = before['isLogin'] == true;
 
-    // Sidebar/guide terbuka -> tampilkan dialog keluar (jangan kirim Escape)
-    if (wasProfile && !wasLogin) {
+    // Sidebar terbuka -> dialog keluar, JANGAN kirim Escape ke WebView
+    if (wasSidebar && !wasLogin) {
       await _showExitDialogSafe();
       return;
     }
@@ -595,9 +624,10 @@ class _WebViewScreenState extends State<WebViewScreen> {
 
     final after = await _getBackState();
     final nowWatch = after['isWatch'] == true || after['hasVideo'] == true;
-    final nowProfile =
-        (after['isProfile'] == true || after['hasGuide'] == true) &&
-            after['isLogin'] != true;
+    final nowSidebar = (after['sidebarOpen'] == true ||
+            after['isProfile'] == true ||
+            after['hasGuide'] == true) &&
+        after['isLogin'] != true;
 
     if (wasWatch && nowWatch) {
       await _controller.runJavaScript(
@@ -609,7 +639,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
       _rootBackCount = 0;
       return;
     }
-    if (nowProfile) {
+    if (nowSidebar) {
       _rootBackCount = 0;
       return;
     }
@@ -633,6 +663,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     final k = event.logicalKey;
 
+    // Back via Flutter hanya fallback; jalur utama lewat MethodChannel onBackPressed
     if (k == LogicalKeyboardKey.escape ||
         k == LogicalKeyboardKey.browserBack ||
         k == LogicalKeyboardKey.goBack) {
@@ -921,6 +952,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
     _loadTimer?.cancel();
     _autoRetryTimer?.cancel();
     _pendingBackTimer?.cancel();
+    _nativeChannel.setMethodCallHandler(null);
     _focusNode.dispose();
     _connectivity.dispose();
     super.dispose();
