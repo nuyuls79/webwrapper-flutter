@@ -6,7 +6,7 @@ app:
 splash_screen:
   image: "assets/splash/logo.png"
   background_color: "#000000"
-  duration_seconds: 2
+  duration_seconds: 0
 
 theme:
   dark_mode: "dark"
@@ -39,8 +39,8 @@ webview:
   enable_dom_storage: true
   enable_zoom: false
   user_agent: null
-  clear_cache_on_start: true
-  clear_cookies_on_start: true
+  clear_cache_on_start: false
+  clear_cookies_on_start: false
   allow_media_playback: true
   allow_inline_media_playback: true
 
