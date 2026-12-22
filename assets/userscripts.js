@@ -996,39 +996,38 @@
   if (window.__premiumLabel) return;
   window.__premiumLabel = true;
 
-  var MAP = {
-    "YouTube": "Premium",
-    "YouTube TV": "Premium"
-  };
-
-  function walk(root) {
+  function replaceLogo(root) {
     try {
-      var it = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
-      var n;
-      while ((n = it.nextNode())) {
-        var v = n.nodeValue;
-        if (!v) continue;
-        var t = v.trim();
-        if (MAP[t]) {
-          n.nodeValue = v.replace(t, MAP[t]);
+      var els = root.querySelectorAll('ytlr-logo, yt-logo, ytlr-logo-topbar, a[aria-label*="YouTube"], [class*="logo" i]');
+      for (var i = 0; i < els.length; i++) {
+        var el = els[i];
+        if (el.__premiumDone) continue;
+        el.__premiumDone = true;
+        el.innerHTML = '<span style="color:#fff;font-weight:700;font-size:28px;vertical-align:middle;">Premium</span>';
+      }
+
+      var svgs = root.querySelectorAll('svg');
+      for (var j = 0; j < svgs.length; j++) {
+        var svg = svgs[j];
+        var r = svg.getBoundingClientRect();
+        var aria = ((svg.getAttribute('aria-label') || '') + ' ' + (svg.getAttribute('title') || '')).toLowerCase();
+        if ((r.width > 80 && r.height > 20 && r.top < 180 && (r.left > 600 || r.left < 300)) || aria.indexOf('youtube') !== -1) {
+          if (!svg.parentNode.__premiumDone) {
+            svg.parentNode.__premiumDone = true;
+            svg.parentNode.innerHTML = '<span style="color:#fff;font-weight:700;font-size:28px;">Premium</span>';
+          }
         }
       }
-      if (!root.querySelectorAll) return;
-      var all = root.querySelectorAll("*");
-      for (var i = 0; i < all.length; i++) {
-        if (all[i].shadowRoot) walk(all[i].shadowRoot);
+
+      var all = root.querySelectorAll('*');
+      for (var k = 0; k < all.length; k++) {
+        if (all[k].shadowRoot) replaceLogo(all[k].shadowRoot);
       }
     } catch (e) {}
   }
 
-  function run() {
-    try {
-      document.title = "YouTube Premium";
-      if (document.body) walk(document.body);
-    } catch (e) {}
-  }
-
-  setInterval(run, 1500);
-  setTimeout(run, 500);
+  setInterval(function () {
+    if (document.body) replaceLogo(document);
+  }, 1200);
 })();
 /* End premiumLabel.js */
