@@ -47,7 +47,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
 
   static const int _bounceMs = 140;
   static const int _fastGapMs = 520;
-  static const int _slowGapMs = 900;
   static const int _burstWindowMs = 1500;
 
   DateTime _lastBackAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -279,12 +278,45 @@ class _WebViewScreenState extends State<WebViewScreen> {
         var hash = location.hash || '';
         var path = location.pathname || '';
 
+        function visible(el) {
+          try {
+            var s = window.getComputedStyle(el);
+            if (s.display === 'none' || s.visibility === 'hidden') return false;
+            var op = parseFloat(s.opacity || '1');
+            return op > 0.1;
+          } catch(e) { return true; }
+        }
+
         function deepActive() {
           var el = document.activeElement;
           while (el && el.shadowRoot && el.shadowRoot.activeElement) {
             el = el.shadowRoot.activeElement;
           }
           return el;
+        }
+
+        function deepText(root) {
+          var out = [];
+          (function walk(n) {
+            if (!n) return;
+            if (n.nodeType === 3) {
+              var t = (n.nodeValue || '').trim();
+              if (t) out.push(t.toLowerCase());
+              return;
+            }
+            if (n.nodeType !== 1) return;
+            if (!visible(n)) return;
+            try {
+              var a = n.getAttribute && (n.getAttribute('aria-label') || n.getAttribute('title'));
+              if (a) out.push(a.toLowerCase());
+            } catch(e) {}
+            if (n.shadowRoot) {
+              var sr = n.shadowRoot;
+              for (var i = 0; i < sr.childNodes.length; i++) walk(sr.childNodes[i]);
+            }
+            for (var j = 0; j < n.childNodes.length; j++) walk(n.childNodes[j]);
+          })(root);
+          return out.join(' ');
         }
 
         function findGuideInShadows(root) {
@@ -330,14 +362,13 @@ class _WebViewScreenState extends State<WebViewScreen> {
           }
         }
 
-        var bodyText = (document.body && document.body.innerText)
-            ? document.body.innerText.toLowerCase() : '';
+        var bodyText = deepText(document.body);
 
         var isLogin = bodyText.indexOf('selamat datang kembali') !== -1 ||
                       bodyText.indexOf('login dengan ponsel') !== -1 ||
-                      bodyText.indexOf('sign in') !== -1;
+                      bodyText.indexOf('sign in with your phone') !== -1;
 
-        // 2. Label sidebar terlihat?
+        // 2. Label sidebar terlihat? (tembus shadow DOM)
         var labels = ['telusuri','beranda','shorts','subscription','koleksi','musik','film','game','berita','olahraga','setelan'];
         var labelCount = 0;
         for (var li = 0; li < labels.length; li++) {
@@ -352,16 +383,11 @@ class _WebViewScreenState extends State<WebViewScreen> {
           if (da) {
             var ar = da.getBoundingClientRect();
             var at = ((da.innerText || '') + ' ' +
-                ((da.getAttribute && da.getAttribute('aria-label')) || ''))
+                ((da.getAttribute && (da.getAttribute('aria-label') || da.getAttribute('title'))) || ''))
                 .toLowerCase().trim();
-            var menuWords = ['beranda','home','login','masuk','setelan','settings','telusuri','search','shorts','subscription','koleksi','musik','film','game','berita','olahraga'];
-            if (ar.left < 420 && ar.width < 500 && ar.height < 200) {
-              for (var mw = 0; mw < menuWords.length; mw++) {
-                if (at.indexOf(menuWords[mw]) !== -1) {
-                  activeInSidebar = true;
-                  break;
-                }
-              }
+            var menuExact = /^(beranda|home|telusuri|cari|search|shorts|subscription|langganan|koleksi|library|musik|music|film|movies|game|gaming|berita|news|olahraga|sports|setelan|settings|login|masuk)\$/;
+            if (ar.left < 420 && ar.height < 120 && menuExact.test(at)) {
+              activeInSidebar = true;
             }
           }
         } catch(e){}
@@ -554,12 +580,21 @@ class _WebViewScreenState extends State<WebViewScreen> {
   }
 
   void _onSystemBack() {
-    if (_exitDialogOpen) return;
     final now = DateTime.now();
     final gap = now.difference(_lastBackAt).inMilliseconds;
 
     if (gap < _bounceMs) return;
     _lastBackAt = now;
+
+    // Dialog terbuka -> Back menutup dialog (Batal)
+    if (_exitDialogOpen) {
+      if (mounted) {
+        try {
+          Navigator.of(context).pop(false);
+        } catch (_) {}
+      }
+      return;
+    }
 
     if (gap <= _fastGapMs) {
       _fastHits.add(now);
@@ -599,17 +634,9 @@ class _WebViewScreenState extends State<WebViewScreen> {
   }
 
   Future<void> _handleTvBack() async {
-    if (await _controller.canGoBack()) {
-      await _controller.goBack();
-      _updateCanGoBack();
-      return;
-    }
-
     final before = await _getBackState();
     final wasWatch = before['isWatch'] == true || before['hasVideo'] == true;
-    final wasSidebar = before['sidebarOpen'] == true ||
-        before['isProfile'] == true ||
-        before['hasGuide'] == true;
+    final wasSidebar = before['sidebarOpen'] == true;
     final wasLogin = before['isLogin'] == true;
 
     // Sidebar terbuka -> dialog keluar, JANGAN kirim Escape ke WebView
@@ -618,28 +645,15 @@ class _WebViewScreenState extends State<WebViewScreen> {
       return;
     }
 
-    // Nonton / beranda -> kirim satu Escape native
+    // Nonton / beranda -> kirim SATU Escape native
     await _sendNativeKey(111);
-    await Future.delayed(const Duration(milliseconds: 750));
+    await Future.delayed(const Duration(milliseconds: 650));
 
     final after = await _getBackState();
     final nowWatch = after['isWatch'] == true || after['hasVideo'] == true;
-    final nowSidebar = (after['sidebarOpen'] == true ||
-            after['isProfile'] == true ||
-            after['hasGuide'] == true) &&
-        after['isLogin'] != true;
+    final nowSidebar = after['sidebarOpen'] == true && after['isLogin'] != true;
 
-    if (wasWatch && nowWatch) {
-      await _controller.runJavaScript(
-          'window.__tubeSendKey && window.__tubeSendKey("Escape","Escape",27);');
-      await Future.delayed(const Duration(milliseconds: 450));
-    }
-
-    if (wasWatch || nowWatch) {
-      _rootBackCount = 0;
-      return;
-    }
-    if (nowSidebar) {
+    if (wasWatch || nowWatch || nowSidebar) {
       _rootBackCount = 0;
       return;
     }
@@ -663,7 +677,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     final k = event.logicalKey;
 
-    // Back via Flutter hanya fallback; jalur utama lewat MethodChannel onBackPressed
+    // Fallback Back (non-Android TV / platform lain)
     if (k == LogicalKeyboardKey.escape ||
         k == LogicalKeyboardKey.browserBack ||
         k == LogicalKeyboardKey.goBack) {
