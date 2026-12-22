@@ -990,3 +990,45 @@
   }
 })();
 /* End TizenTubeScripts.js */
+
+/* Start premiumLabel.js */
+(function () {
+  if (window.__premiumLabel) return;
+  window.__premiumLabel = true;
+
+  var MAP = {
+    "YouTube": "Premium",
+    "YouTube TV": "Premium"
+  };
+
+  function walk(root) {
+    try {
+      var it = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+      var n;
+      while ((n = it.nextNode())) {
+        var v = n.nodeValue;
+        if (!v) continue;
+        var t = v.trim();
+        if (MAP[t]) {
+          n.nodeValue = v.replace(t, MAP[t]);
+        }
+      }
+      if (!root.querySelectorAll) return;
+      var all = root.querySelectorAll("*");
+      for (var i = 0; i < all.length; i++) {
+        if (all[i].shadowRoot) walk(all[i].shadowRoot);
+      }
+    } catch (e) {}
+  }
+
+  function run() {
+    try {
+      document.title = "YouTube Premium";
+      if (document.body) walk(document.body);
+    } catch (e) {}
+  }
+
+  setInterval(run, 1500);
+  setTimeout(run, 500);
+})();
+/* End premiumLabel.js */
