@@ -1,7 +1,7 @@
 app:
-  name: "YouTube TV"
+  name: "WebWrap AIO"
   website_url: "https://www.youtube.com/tv"
-  description: "YouTube TV dengan AdBlock & SponsorBlock"
+  description: "AIO YouTube TV & LK21 dengan AdBlock"
 
 splash_screen:
   image: "assets/splash/logo.png"
@@ -23,10 +23,10 @@ theme:
 
 offline:
   enabled: true
-  message: "Nessuna connessione internet"
-  subtitle: "Controlla la tua connessione e riprova"
+  message: "Tidak ada koneksi internet"
+  subtitle: "Periksa koneksi Anda dan coba lagi"
   show_retry_button: true
-  retry_button_text: "Riprova"
+  retry_button_text: "Coba Lagi"
   light:
     background_color: "#000000"
     text_color: "#FFFFFF"
@@ -57,3 +57,18 @@ native_url_handlers:
   - "sms:"
   - "geo:"
   - "maps:"
+
+sites:
+  - id: youtube
+    name: "YouTube TV"
+    url: "https://www.youtube.com/tv"
+    mode: "tv"
+    user_agent: ""
+    userscript: "assets/userscripts.js"
+
+  - id: lk21
+    name: "LK21"
+    url: "https://lk21film.click/"
+    mode: "mobile"
+    user_agent: "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+    userscript: "assets/userscripts_lk21.js"
