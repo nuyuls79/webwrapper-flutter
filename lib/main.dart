@@ -2,15 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'config/app_config.dart';
 import 'config/config_parser.dart';
-import 'screens/splash_screen.dart';
+import 'screens/home_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Load configuration from YAML
   final AppConfig config = await ConfigParser.loadConfig();
 
-  // Izinkan semua orientasi agar adaptif (TV landscape, HP portrait/landscape)
   await SystemChrome.setPreferredOrientations([
     DeviceOrientation.portraitUp,
     DeviceOrientation.portraitDown,
@@ -18,13 +16,11 @@ void main() async {
     DeviceOrientation.landscapeRight,
   ]);
 
-  // Mode layar penuh agar nyaman di TV / landscape
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
 
   runApp(WebWrapApp(config: config));
 }
 
-/// Main application widget
 class WebWrapApp extends StatelessWidget {
   final AppConfig config;
 
@@ -55,7 +51,7 @@ class WebWrapApp extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      home: SplashScreen(config: config),
+      home: HomeScreen(config: config),
     );
   }
 }
