@@ -993,41 +993,111 @@
 
 /* Start premiumLabel.js */
 (function () {
-  if (window.__premiumLabel) return;
-  window.__premiumLabel = true;
+  if (window.__premiumOverlayV2) return;
+  window.__premiumOverlayV2 = true;
 
-  function replaceLogo(root) {
+  var overlay = null;
+  var hiddenEls = [];
+
+  function ensureOverlay() {
+    if (overlay && document.documentElement.contains(overlay)) return overlay;
+    overlay = document.createElement("div");
+    overlay.id = "__yt_premium_overlay_v2";
+    overlay.style.cssText =
+      "position:fixed;z-index:2147483647;display:none;align-items:center;" +
+      "pointer-events:none;font-family:Roboto,Arial,sans-serif;font-weight:700;" +
+      "color:#fff;white-space:nowrap;line-height:1;";
+    overlay.innerHTML =
+      '<svg viewBox="0 0 28 20" style="display:block;height:100%;width:auto;flex:none;">' +
+        '<rect width="28" height="20" rx="5" fill="#FF0000"/>' +
+        '<path d="M11 5.2v9.6l8.6-4.8z" fill="#fff"/>' +
+      '</svg>' +
+      '<span style="color:#fff;font-weight:700;">Premium</span>';
+    document.documentElement.appendChild(overlay);
+    return overlay;
+  }
+
+  function isVisible(el) {
     try {
-      var els = root.querySelectorAll('ytlr-logo, yt-logo, ytlr-logo-topbar, a[aria-label*="YouTube"], [class*="logo" i]');
-      for (var i = 0; i < els.length; i++) {
-        var el = els[i];
-        if (el.__premiumDone) continue;
-        el.__premiumDone = true;
-        el.innerHTML = '<span style="color:#fff;font-weight:700;font-size:28px;vertical-align:middle;">Premium</span>';
+      var r = el.getBoundingClientRect();
+      if (r.width < 40 || r.height < 14) return false;
+      var st = window.getComputedStyle(el);
+      if (st.display === "none" || st.visibility === "hidden") return false;
+      if (parseFloat(st.opacity || "1") < 0.1) return false;
+      return true;
+    } catch (e) { return false; }
+  }
+
+  function findLogo() {
+    var best = null, bestScore = 0;
+    var W = window.innerWidth || 1280;
+    var H = window.innerHeight || 720;
+
+    function check(el) {
+      if (!el || el.nodeType !== 1) return;
+      if (el.id === "__yt_premium_overlay_v2") return;
+      var r;
+      try { r = el.getBoundingClientRect(); } catch (e) { return; }
+      if (r.width < 45 || r.width > 900 || r.height < 15 || r.height > 160) return;
+      if (r.top < 0 || r.top > H * 0.35) return;
+      if (r.right < W * 0.65) return;
+
+      var tag = (el.tagName || "").toLowerCase();
+      var cls = (typeof el.className === "string" ? el.className : "").toLowerCase();
+      var id = (el.id || "").toLowerCase();
+      var aria = ((el.getAttribute && (el.getAttribute("aria-label") || el.getAttribute("title"))) || "").toLowerCase();
+
+      var s = 0;
+      if (tag.indexOf("logo") !== -1) s += 30;
+      if (cls.indexOf("logo") !== -1 || id.indexOf("logo") !== -1) s += 25;
+      if (aria.indexOf("youtube") !== -1) s += 20;
+      if (tag === "svg" || tag === "img") s += 8;
+      if (s > bestScore) {
+        bestScore = s;
+        best = el;
+      }
+    }
+
+    function walk(root) {
+      if (!root) return;
+      if (root.nodeType === 1) check(root);
+      var kids = root.children;
+      if (kids) {
+        for (var i = 0; i < kids.length; i++) walk(kids[i]);
+      }
+      if (root.shadowRoot) walk(root.shadowRoot);
+    }
+
+    walk(document.documentElement);
+    return best;
+  }
+
+  function update() {
+    try {
+      var ov = ensureOverlay();
+      var el = findLogo();
+      if (!el || !isVisible(el)) {
+        ov.style.display = "none";
+        return;
       }
 
-      var svgs = root.querySelectorAll('svg');
-      for (var j = 0; j < svgs.length; j++) {
-        var svg = svgs[j];
-        var r = svg.getBoundingClientRect();
-        var aria = ((svg.getAttribute('aria-label') || '') + ' ' + (svg.getAttribute('title') || '')).toLowerCase();
-        if ((r.width > 80 && r.height > 20 && r.top < 180 && (r.left > 600 || r.left < 300)) || aria.indexOf('youtube') !== -1) {
-          if (!svg.parentNode.__premiumDone) {
-            svg.parentNode.__premiumDone = true;
-            svg.parentNode.innerHTML = '<span style="color:#fff;font-weight:700;font-size:28px;">Premium</span>';
-          }
-        }
+      var r = el.getBoundingClientRect();
+      if (!el.__hiddenByPremium) {
+        el.__hiddenByPremium = true;
+        el.style.setProperty("visibility", "hidden", "important");
+        hiddenEls.push(el);
       }
 
-      var all = root.querySelectorAll('*');
-      for (var k = 0; k < all.length; k++) {
-        if (all[k].shadowRoot) replaceLogo(all[k].shadowRoot);
-      }
+      ov.style.display = "inline-flex";
+      ov.style.top = Math.round(r.top) + "px";
+      ov.style.right = Math.round((window.innerWidth || 1280) - r.right) + "px";
+      ov.style.height = Math.round(r.height) + "px";
+      ov.style.fontSize = Math.round(r.height * 0.82) + "px";
+      ov.style.gap = Math.round(r.height * 0.22) + "px";
     } catch (e) {}
   }
 
-  setInterval(function () {
-    if (document.body) replaceLogo(document);
-  }, 1200);
+  setInterval(update, 350);
+  window.addEventListener("resize", update);
 })();
 /* End premiumLabel.js */
