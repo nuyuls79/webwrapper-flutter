@@ -202,10 +202,12 @@ class _WebViewScreenState extends State<WebViewScreen> {
 
   if (!window.__blackBgInstalled) {
     window.__blackBgInstalled = true;
+
     var installBlackCss = function() {
       try {
-        var existing = document.getElementById('webwrap-black-bg');
-        if (existing) return;
+        var root = document.head || document.documentElement;
+        if (!root) return;
+        if (document.getElementById('webwrap-black-bg')) return;
         var st = document.createElement('style');
         st.id = 'webwrap-black-bg';
         st.innerHTML = `
@@ -223,19 +225,60 @@ class _WebViewScreenState extends State<WebViewScreen> {
           .ytLrBootScreen,
           [class*="SplashScreen"],
           [class*="LoadingScreen"],
+          [class*="BootScreen"],
           [id*="splash-screen"],
-          [id*="loading-screen"] {
+          [id*="loading-screen"],
+          [id*="boot-screen"] {
             display: none !important;
             visibility: hidden !important;
             opacity: 0 !important;
             background: #000000 !important;
           }
         `;
-        (document.head || document.documentElement).appendChild(st);
+        root.appendChild(st);
       } catch(e){}
     };
-    installBlackCss();
-    setInterval(installBlackCss, 1200);
+
+    var hideSplashDeep = function(root) {
+      try {
+        if (!root) return;
+        var els = root.querySelectorAll ? root.querySelectorAll('*') : [];
+        for (var i = 0; i < els.length; i++) {
+          var e = els[i];
+          var tag = (e.tagName || '').toLowerCase();
+          var cls = (typeof e.className === 'string' ? e.className : '').toLowerCase();
+          var id = (e.id || '').toLowerCase();
+          var isSplash =
+            tag.indexOf('splash') !== -1 ||
+            tag.indexOf('loading-screen') !== -1 ||
+            tag.indexOf('boot-screen') !== -1 ||
+            cls.indexOf('splash') !== -1 ||
+            cls.indexOf('loadingscreen') !== -1 ||
+            cls.indexOf('bootscreen') !== -1 ||
+            id.indexOf('splash-screen') !== -1 ||
+            id.indexOf('loading-screen') !== -1 ||
+            id.indexOf('boot-screen') !== -1;
+          if (isSplash) {
+            e.style.setProperty('display', 'none', 'important');
+            e.style.setProperty('visibility', 'hidden', 'important');
+            e.style.setProperty('opacity', '0', 'important');
+          }
+          if (e.shadowRoot) hideSplashDeep(e.shadowRoot);
+        }
+      } catch(e){}
+    };
+
+    var runHide = function() {
+      installBlackCss();
+      hideSplashDeep(document);
+    };
+
+    runHide();
+    setInterval(runHide, 100);
+    try {
+      document.addEventListener('DOMContentLoaded', runHide);
+      window.addEventListener('load', runHide);
+    } catch(e){}
   }
 
   if (!window.__versionSpoofInstalled) {
@@ -346,7 +389,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
           return false;
         }
 
-        // 1. Video sedang tampil?
         var hasVideo = false;
         var vids = document.querySelectorAll('video');
         for (var i = 0; i < vids.length; i++) {
@@ -368,7 +410,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
                       bodyText.indexOf('login dengan ponsel') !== -1 ||
                       bodyText.indexOf('sign in with your phone') !== -1;
 
-        // 2. Label sidebar terlihat? (tembus shadow DOM)
         var labels = ['telusuri','beranda','shorts','subscription','koleksi','musik','film','game','berita','olahraga','setelan'];
         var labelCount = 0;
         for (var li = 0; li < labels.length; li++) {
@@ -376,7 +417,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
         }
         var sidebarByText = labelCount >= 8;
 
-        // 3. Fokus aktif ada di menu kiri?
         var activeInSidebar = false;
         try {
           var da = deepActive();
@@ -392,7 +432,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
           }
         } catch(e){}
 
-        // 4. Guide di Shadow DOM?
         var guideByShadow = findGuideInShadows(document);
 
         var sidebarOpen = !isLogin &&
@@ -586,7 +625,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
     if (gap < _bounceMs) return;
     _lastBackAt = now;
 
-    // Dialog terbuka -> Back menutup dialog (Batal)
     if (_exitDialogOpen) {
       if (mounted) {
         try {
@@ -639,13 +677,11 @@ class _WebViewScreenState extends State<WebViewScreen> {
     final wasSidebar = before['sidebarOpen'] == true;
     final wasLogin = before['isLogin'] == true;
 
-    // Sidebar terbuka -> dialog keluar, JANGAN kirim Escape ke WebView
     if (wasSidebar && !wasLogin) {
       await _showExitDialogSafe();
       return;
     }
 
-    // Nonton / beranda -> kirim SATU Escape native
     await _sendNativeKey(111);
     await Future.delayed(const Duration(milliseconds: 650));
 
@@ -677,7 +713,6 @@ class _WebViewScreenState extends State<WebViewScreen> {
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     final k = event.logicalKey;
 
-    // Fallback Back (non-Android TV / platform lain)
     if (k == LogicalKeyboardKey.escape ||
         k == LogicalKeyboardKey.browserBack ||
         k == LogicalKeyboardKey.goBack) {
@@ -896,6 +931,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
             });
           }
           _updateCanGoBack();
+          await _injectEarlyPatch();
           await _injectAll(url);
           try {
             _cache.cachePage(url, await _controller.getTitle() ?? 'TV');
