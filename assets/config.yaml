@@ -1,7 +1,7 @@
 app:
   name: "WebWrap AIO"
   website_url: "https://www.youtube.com/tv"
-  description: "AIO YouTube TV & LK21 dengan AdBlock"
+  description: "AIO YouTube TV & Stardusty"
 
 splash_screen:
   image: "assets/splash/logo.png"
@@ -71,4 +71,4 @@ sites:
     url: "https://stardusty.net/"
     mode: "mobile"
     user_agent: "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
-    userscript: "assets/userscripts_lk21.js"
+    userscript: ""
