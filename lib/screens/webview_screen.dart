@@ -185,44 +185,8 @@ class _WebViewScreenState extends State<WebViewScreen> {
   }
 
   Future<void> _injectEarlyPatch() async {
-    if (!_isTvMode) {
-      const js = r'''
-(function(){
-  if (window.__earlyPatchMobile) return;
-  window.__earlyPatchMobile = true;
-  try {
-    window.open = function(url) {
-      try {
-        if (!url) return null;
-        var u = new URL(url, location.href);
-        if (u.protocol === 'http:' || u.protocol === 'https:') {
-          location.href = u.href;
-        }
-      } catch(e) {}
-      return null;
-    };
-  } catch(e){}
-  try { window.alert = function(){}; } catch(e){}
-  try { window.confirm = function(){ return false; }; } catch(e){}
-  try { window.prompt = function(){ return null; }; } catch(e){}
-  try {
-    var m = document.querySelector('meta[name="viewport"]');
-    if (!m) {
-      m = document.createElement('meta');
-      m.name = 'viewport';
-      (document.head || document.documentElement).appendChild(m);
-    }
-    if (!m.getAttribute('content')) {
-      m.setAttribute('content', 'width=device-width, initial-scale=1.0');
-    }
-  } catch(e){}
-})();
-''';
-      try {
-        await _controller.runJavaScript(js);
-      } catch (_) {}
-      return;
-    }
+    // Stardusty / mode mobile: tidak ada tamper sama sekali
+    if (!_isTvMode) return;
 
     final uaJson = jsonEncode(_activeUA);
     final js = '''
@@ -529,35 +493,8 @@ class _WebViewScreenState extends State<WebViewScreen> {
   }
 
   Future<void> _injectPolyfillsAndUserScript() async {
-    if (!_isTvMode) {
-      final path = widget.site.userscript.trim();
-      if (path.isEmpty) return;
-      if (_userScriptCache == null) {
-        try {
-          _userScriptCache = await rootBundle.loadString(path);
-        } catch (e) {
-          debugPrint('Gagal membaca $path: $e');
-          return;
-        }
-      }
-      final wrapped = '''
-(function(){
-  if (window.__mobileSiteInjected) return;
-  window.__mobileSiteInjected = true;
-  try {
-    ${_userScriptCache!}
-  } catch (e) {
-    console.error('UserScript error', e);
-  }
-})();
-''';
-      try {
-        await _controller.runJavaScript(wrapped);
-      } catch (e) {
-        debugPrint('Gagal menyuntikkan userscript mobile: $e');
-      }
-      return;
-    }
+    // Stardusty / mode mobile: tidak menyuntik userscript apa pun
+    if (!_isTvMode) return;
 
     const polyfills = r'''
 (function(){
@@ -627,11 +564,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
   }
 
   Future<void> _injectAll(String url) async {
-    if (_isTvMode) {
-      if (_isYouTubeUrl(url)) {
-        await _injectPolyfillsAndUserScript();
-      }
-    } else {
+    if (_isTvMode && _isYouTubeUrl(url)) {
       await _injectPolyfillsAndUserScript();
     }
   }
@@ -1096,21 +1029,10 @@ class _WebViewScreenState extends State<WebViewScreen> {
               }
             }
           }
-          // Mode mobile (Stardusty): tidak memblokir host, agar player/embed bisa terbuka
+          // Mode mobile (Stardusty): semua navigasi dibiarkan lewat seperti WebView biasa
           return native;
         },
       ));
-
-    if (!_isTvMode) {
-      final path = widget.site.userscript.trim();
-      if (path.isNotEmpty) {
-        try {
-          _userScriptCache = await rootBundle.loadString(path);
-        } catch (e) {
-          debugPrint('Gagal preload $path: $e');
-        }
-      }
-    }
 
     await controller.setUserAgent(_activeUA);
     await controller.loadRequest(Uri.parse(widget.site.url));
