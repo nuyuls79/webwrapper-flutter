@@ -1,8 +1,9 @@
-/* Start lk21AdBlockV4.js */
+/* Start lk21AdBlockV5.js */
 (function () {
-  if (window.__lk21AdBlockV4) return;
-  window.__lk21AdBlockV4 = true;
+  if (window.__lk21AdBlockV5) return;
+  window.__lk21AdBlockV5 = true;
 
+  // ===== 1. Popup / dialog handling =====
   try {
     window.open = function (url) {
       try {
@@ -20,8 +21,8 @@
   try { window.confirm = function () { return false; }; } catch (e) {}
   try { window.prompt = function () { return null; }; } catch (e) {}
 
+  // ===== 2. Adblock =====
   var bad = /slot|gacor|maxwin|deposit|depo|togel|judi|casino|maduto|ratu89|sinar123|pentaslot|kaiko|rusia777|rusia|lkkk212|sbobet|promo|new member|bonus|scatter|mahjong|cuan|rtp|zeus|olympus|pragmatic|pgsoft|joker|toto/i;
-
   var playerSrc = /embed|player|stream|vidbolt|vidsrc|m3u8|mp4|watch|iframe/i;
 
   function hasBad(s) {
@@ -113,7 +114,7 @@
     return false;
   }
 
-  function clean() {
+  function cleanAds() {
     try {
       var W = window.innerWidth || 1280;
       var H = window.innerHeight || 720;
@@ -181,13 +182,116 @@
     } catch (e) {}
   }
 
-  function start() {
-    clean();
+  // ===== 3. Remote / D-pad support =====
+  function installFocusStyles() {
     try {
-      new MutationObserver(function () { clean(); })
-        .observe(document.documentElement, { childList: true, subtree: true });
+      if (document.getElementById('__remote_focus_css')) return;
+      var st = document.createElement('style');
+      st.id = '__remote_focus_css';
+      st.textContent =
+        'a:focus,button:focus,input:focus,select:focus,textarea:focus,' +
+        '[tabindex]:focus,[role="button"]:focus{' +
+        'outline:3px solid #ffffff !important;' +
+        'outline-offset:2px !important;' +
+        'box-shadow:0 0 0 4px rgba(255,255,255,0.35) !important;}' +
+        'html{scroll-behavior:smooth;}';
+      (document.head || document.documentElement).appendChild(st);
     } catch (e) {}
-    setInterval(clean, 150);
+  }
+
+  function markFocusable() {
+    try {
+      var sel = 'a,button,input,select,textarea,[onclick],[role="button"],' +
+                '[class*="btn"],[class*="button"],[class*="item"],[class*="card"],[class*="menu"]';
+      var els = document.querySelectorAll(sel);
+      for (var i = 0; i < els.length; i++) {
+        var el = els[i];
+        if (!visible(el)) continue;
+        if (hasBad((el.innerText || '') + ' ' + (el.getAttribute('alt') || ''))) continue;
+        if (el.getAttribute('tabindex') === null) {
+          el.setAttribute('tabindex', '0');
+        }
+      }
+    } catch (e) {}
+  }
+
+  function isEditable(el) {
+    try {
+      var tag = (el.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return true;
+      if (el.isContentEditable) return true;
+    } catch (e) {}
+    return false;
+  }
+
+  function installRemoteKeys() {
+    try {
+      if (window.__remoteKeysInstalled) return;
+      window.__remoteKeysInstalled = true;
+
+      document.addEventListener('keydown', function (ev) {
+        var k = ev.key || '';
+        var code = ev.keyCode || 0;
+        var isEnter = (k === 'Enter' || code === 13);
+        var isSpace = (k === ' ' || code === 32);
+
+        if (!isEnter && !isSpace) return;
+
+        var el = document.activeElement;
+        if (!el || el === document.body || el === document.documentElement) return;
+        if (isEditable(el)) return; // biarkan input teks normal
+
+        var tag = (el.tagName || '').toLowerCase();
+        if (tag === 'a' || tag === 'button' || tag === 'input' ||
+            tag === 'select' || tag === 'textarea') {
+          // native handling sudah cukup
+          return;
+        }
+
+        try {
+          el.click();
+          ev.preventDefault();
+          ev.stopPropagation();
+        } catch (e) {}
+      }, true);
+    } catch (e) {}
+  }
+
+  function focusFirstInteractive() {
+    try {
+      if (document.activeElement && document.activeElement !== document.body) return;
+      var sel = 'a,button,[tabindex="0"],input,select,textarea';
+      var els = document.querySelectorAll(sel);
+      for (var i = 0; i < els.length; i++) {
+        if (visible(els[i])) {
+          els[i].focus();
+          break;
+        }
+      }
+    } catch (e) {}
+  }
+
+  // ===== 4. Loop =====
+  function runAll() {
+    cleanAds();
+    markFocusable();
+  }
+
+  function start() {
+    installFocusStyles();
+    installRemoteKeys();
+    runAll();
+    focusFirstInteractive();
+
+    try {
+      new MutationObserver(function () {
+        runAll();
+      }).observe(document.documentElement, { childList: true, subtree: true });
+    } catch (e) {}
+
+    setInterval(runAll, 400);
+    setTimeout(focusFirstInteractive, 1200);
+    setTimeout(focusFirstInteractive, 2500);
   }
 
   if (document.readyState === 'loading') {
@@ -197,4 +301,4 @@
   }
   start();
 })();
-/* End lk21AdBlockV4.js */
+/* End lk21AdBlockV5.js */
