@@ -66,9 +66,9 @@ sites:
     user_agent: ""
     userscript: "assets/userscripts.js"
 
-  - id: lk21
-    name: "LK21"
-    url: "https://lk21film.click/"
-    mode: "mobile"
-    user_agent: "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
-    userscript: "assets/userscripts_lk21.js"
+- id: Stardusty
+  name: "Stardusty"
+  url: "https://stardusty.net/"
+  mode: "mobile"
+  user_agent: "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+  userscript: "assets/userscripts_lk21.js"
