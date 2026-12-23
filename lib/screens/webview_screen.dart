@@ -191,6 +191,9 @@ class _WebViewScreenState extends State<WebViewScreen> {
   if (window.__earlyPatchMobile) return;
   window.__earlyPatchMobile = true;
   try { window.open = function(){ return null; }; } catch(e){}
+  try { window.alert = function(){}; } catch(e){}
+  try { window.confirm = function(){ return false; }; } catch(e){}
+  try { window.prompt = function(){ return null; }; } catch(e){}
   try {
     var m = document.querySelector('meta[name="viewport"]');
     if (!m) {
@@ -1041,9 +1044,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
             });
           }
           _updateCanGoBack();
-          if (_isTvMode) {
-            await _injectEarlyPatch();
-          }
+          await _injectEarlyPatch();
           await _injectAll(url);
           try {
             _cache.cachePage(url, await _controller.getTitle() ?? 'TV');
@@ -1071,7 +1072,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
           if (native == NavigationDecision.prevent) {
             return NavigationDecision.prevent;
           }
-          if (_isTvMode && request.isMainFrame) {
+          if (request.isMainFrame) {
             final uri = Uri.tryParse(request.url);
             if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
               final target =
@@ -1079,14 +1080,32 @@ class _WebViewScreenState extends State<WebViewScreen> {
               final base = baseUri?.host
                   .replaceFirst(RegExp(r'^www\.'), '')
                   .toLowerCase();
-              if (!_isAllowedHost(target, base)) {
-                return NavigationDecision.prevent;
+              if (_isTvMode) {
+                if (!_isAllowedHost(target, base)) {
+                  return NavigationDecision.prevent;
+                }
+              } else {
+                if (base != null &&
+                    !(target == base || target.endsWith('.$base'))) {
+                  return NavigationDecision.prevent;
+                }
               }
             }
           }
           return native;
         },
       ));
+
+    if (!_isTvMode) {
+      final path = widget.site.userscript.trim();
+      if (path.isNotEmpty) {
+        try {
+          _userScriptCache = await rootBundle.loadString(path);
+        } catch (e) {
+          debugPrint('Gagal preload $path: $e');
+        }
+      }
+    }
 
     await controller.setUserAgent(_activeUA);
     await controller.loadRequest(Uri.parse(widget.site.url));
