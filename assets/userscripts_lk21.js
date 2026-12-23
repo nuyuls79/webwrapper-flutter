@@ -1,13 +1,28 @@
-/* Start lk21AdBlockV3.js */
+/* Start lk21AdBlockV4.js */
 (function () {
-  if (window.__lk21AdBlockV3) return;
-  window.__lk21AdBlockV3 = true;
+  if (window.__lk21AdBlockV4) return;
+  window.__lk21AdBlockV4 = true;
 
-  try { window.open = function () { return null; }; } catch (e) {}
+  try {
+    window.open = function (url) {
+      try {
+        if (!url) return null;
+        var host = new URL(url, location.href).hostname.toLowerCase();
+        var base = location.hostname.toLowerCase();
+        if (host === base || host.endsWith('.' + base)) {
+          location.href = url;
+        }
+      } catch (e) {}
+      return null;
+    };
+  } catch (e) {}
   try { window.alert = function () {}; } catch (e) {}
   try { window.confirm = function () { return false; }; } catch (e) {}
+  try { window.prompt = function () { return null; }; } catch (e) {}
 
   var bad = /slot|gacor|maxwin|deposit|depo|togel|judi|casino|maduto|ratu89|sinar123|pentaslot|kaiko|rusia777|rusia|lkkk212|sbobet|promo|new member|bonus|scatter|mahjong|cuan|rtp|zeus|olympus|pragmatic|pgsoft|joker|toto/i;
+
+  var playerSrc = /embed|player|stream|vidbolt|vidsrc|m3u8|mp4|watch|iframe/i;
 
   function hasBad(s) {
     return bad.test((s || '').toLowerCase());
@@ -42,9 +57,22 @@
       var p = el;
       for (var i = 0; i < 8 && p; i++) {
         var c = ((typeof p.className === 'string' ? p.className : '') + ' ' + (p.id || '')).toLowerCase();
-        if (/player|video|embed|stream|watch|movie|film/.test(c)) return true;
+        if (/player|video|embed|stream|watch|movie|film|vidbolt/.test(c)) return true;
         p = p.parentElement;
       }
+    } catch (e) {}
+    return false;
+  }
+
+  function iframeIsPlayer(el) {
+    try {
+      var src = (el.getAttribute('src') || '').toLowerCase();
+      if (!src) return false;
+      if (playerSrc.test(src)) return true;
+      var host = '';
+      try { host = new URL(src, location.href).hostname.toLowerCase(); } catch (e) {}
+      var base = location.hostname.toLowerCase();
+      if (host === base || host.endsWith('.' + base)) return true;
     } catch (e) {}
     return false;
   }
@@ -57,7 +85,7 @@
         if (ir.width > 150 && ir.height > 150) return true;
       }
       var fr = el.querySelector('iframe');
-      if (fr) {
+      if (fr && !iframeIsPlayer(fr)) {
         var frr = fr.getBoundingClientRect();
         if (frr.width > 200 && frr.height > 150) return true;
       }
@@ -119,8 +147,8 @@
           continue;
         }
 
-        // iframe overlay iklan (cross-origin)
         if (tag === 'iframe') {
+          if (iframeIsPlayer(e)) continue;
           var ratio = r.width / Math.max(1, r.height);
           var playerish = inPlayer(e) && ratio > 1.2 && ratio < 2.2 && z < 500;
           if (!playerish && ((fixed && (area > 0.2 || z >= 100)) || area > 0.35)) {
@@ -129,8 +157,8 @@
           }
         }
 
-        // Overlay modal besar (gambar/iframe/close button)
         if (fixed && (area > 0.2 || z >= 500)) {
+          if (inPlayer(e)) continue;
           var dark = (st.backgroundColor || '').indexOf('rgba(0, 0, 0') !== -1 ||
                      (st.backgroundColor || '').indexOf('rgb(0, 0, 0') !== -1;
           var bgImg = (st.backgroundImage || '').indexOf('url(') !== -1;
@@ -169,4 +197,4 @@
   }
   start();
 })();
-/* End lk21AdBlockV3.js */
+/* End lk21AdBlockV4.js */
