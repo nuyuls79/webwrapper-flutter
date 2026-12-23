@@ -33,15 +33,16 @@ flutter:
   assets:
     - assets/config.yaml
     - assets/userscripts.js
+    - assets/userscripts_lk21.js
     - assets/splash/
 
 flutter_native_splash:
-  color: "#FFFFFF"
+  color: "#000000"
   image: assets/splash/logo.png
   android: true
   ios: true
   android_12:
-    color: "#FFFFFF"
+    color: "#000000"
     image: assets/splash/logo.png
 
 flutter_launcher_icons:
