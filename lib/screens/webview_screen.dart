@@ -194,10 +194,9 @@ class _WebViewScreenState extends State<WebViewScreen> {
     window.open = function(url) {
       try {
         if (!url) return null;
-        var host = new URL(url, location.href).hostname.toLowerCase();
-        var base = location.hostname.toLowerCase();
-        if (host === base || host.endsWith('.' + base)) {
-          location.href = url;
+        var u = new URL(url, location.href);
+        if (u.protocol === 'http:' || u.protocol === 'https:') {
+          location.href = u.href;
         }
       } catch(e) {}
       return null;
@@ -1084,7 +1083,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
           if (native == NavigationDecision.prevent) {
             return NavigationDecision.prevent;
           }
-          if (request.isMainFrame) {
+          if (_isTvMode && request.isMainFrame) {
             final uri = Uri.tryParse(request.url);
             if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
               final target =
@@ -1092,18 +1091,12 @@ class _WebViewScreenState extends State<WebViewScreen> {
               final base = baseUri?.host
                   .replaceFirst(RegExp(r'^www\.'), '')
                   .toLowerCase();
-              if (_isTvMode) {
-                if (!_isAllowedHost(target, base)) {
-                  return NavigationDecision.prevent;
-                }
-              } else {
-                if (base != null &&
-                    !(target == base || target.endsWith('.$base'))) {
-                  return NavigationDecision.prevent;
-                }
+              if (!_isAllowedHost(target, base)) {
+                return NavigationDecision.prevent;
               }
             }
           }
+          // Mode mobile (Stardusty): tidak memblokir host, agar player/embed bisa terbuka
           return native;
         },
       ));
