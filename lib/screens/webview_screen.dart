@@ -13,7 +13,8 @@ import '../services/url_interceptor_service.dart';
 
 class WebViewScreen extends StatefulWidget {
   final AppConfig config;
-  const WebViewScreen({super.key, required this.config});
+  final SiteConfig site;
+  const WebViewScreen({super.key, required this.config, required this.site});
   @override
   State<WebViewScreen> createState() => _WebViewScreenState();
 }
@@ -32,6 +33,8 @@ class _WebViewScreenState extends State<WebViewScreen> {
       'Mozilla/5.0 (Linux; Android 9; AFTMM Build/PS7233) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/70.0.3538.110 Safari/537.36';
   static const String _tvAltUA =
       'Mozilla/5.0 (Linux; Android 12; Amlogic S905X) AppleWebKit/537.36 (KHTML, like Gecko) Cobalt/25.0.0-gold (Generic/Android) Safari/537.36';
+  static const String _defaultMobileUA =
+      'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36';
 
   bool? _prevConn;
   bool _canGoBack = false;
@@ -55,8 +58,11 @@ class _WebViewScreenState extends State<WebViewScreen> {
   bool _backExecuting = false;
   bool _exitDialogOpen = false;
   int _rootBackCount = 0;
+  bool _allowPop = false;
 
   DateTime _lastOkAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  bool get _isTvMode => widget.site.isTv;
 
   bool _isYouTubeUrl(String url) {
     final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
@@ -66,22 +72,36 @@ class _WebViewScreenState extends State<WebViewScreen> {
   @override
   void initState() {
     super.initState();
+    final ua = widget.site.userAgent.trim();
+    _activeUA = ua.isNotEmpty
+        ? ua
+        : (_isTvMode ? _tvUA : _defaultMobileUA);
+
     _nativeChannel.setMethodCallHandler((call) async {
       if (call.method == 'onBackPressed') {
         _onSystemBack();
       }
       return null;
     });
-    _applyTvDisplay();
+    _applyDisplay();
     _initServices();
     _initWebView();
   }
 
-  Future<void> _applyTvDisplay() async {
-    await SystemChrome.setPreferredOrientations([
-      DeviceOrientation.landscapeLeft,
-      DeviceOrientation.landscapeRight,
-    ]);
+  Future<void> _applyDisplay() async {
+    if (_isTvMode) {
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+    } else {
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.portraitUp,
+        DeviceOrientation.portraitDown,
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+    }
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   }
 
@@ -143,11 +163,13 @@ class _WebViewScreenState extends State<WebViewScreen> {
   Future<void> _retryLoad() async {
     _autoRetryTimer?.cancel();
     _loadTimer?.cancel();
-    _retryCount++;
-    if (_retryCount == 2) _activeUA = _tvAltUA;
-    if (_retryCount >= 4) {
-      _retryCount = 0;
-      _activeUA = _tvUA;
+    if (_isTvMode) {
+      _retryCount++;
+      if (_retryCount == 2) _activeUA = _tvAltUA;
+      if (_retryCount >= 4) {
+        _retryCount = 0;
+        _activeUA = _tvUA;
+      }
     }
     if (!mounted) return;
     setState(() {
@@ -158,11 +180,36 @@ class _WebViewScreenState extends State<WebViewScreen> {
     try {
       await _controller.setUserAgent(_activeUA);
       _cache.clearCache(_controller);
-      await _controller.loadRequest(Uri.parse('https://www.youtube.com/tv'));
+      await _controller.loadRequest(Uri.parse(widget.site.url));
     } catch (_) {}
   }
 
   Future<void> _injectEarlyPatch() async {
+    if (!_isTvMode) {
+      const js = r'''
+(function(){
+  if (window.__earlyPatchMobile) return;
+  window.__earlyPatchMobile = true;
+  try { window.open = function(){ return null; }; } catch(e){}
+  try {
+    var m = document.querySelector('meta[name="viewport"]');
+    if (!m) {
+      m = document.createElement('meta');
+      m.name = 'viewport';
+      (document.head || document.documentElement).appendChild(m);
+    }
+    if (!m.getAttribute('content')) {
+      m.setAttribute('content', 'width=device-width, initial-scale=1.0');
+    }
+  } catch(e){}
+})();
+''';
+      try {
+        await _controller.runJavaScript(js);
+      } catch (_) {}
+      return;
+    }
+
     final uaJson = jsonEncode(_activeUA);
     final js = '''
 (function(){
@@ -468,6 +515,36 @@ class _WebViewScreenState extends State<WebViewScreen> {
   }
 
   Future<void> _injectPolyfillsAndUserScript() async {
+    if (!_isTvMode) {
+      final path = widget.site.userscript.trim();
+      if (path.isEmpty) return;
+      if (_userScriptCache == null) {
+        try {
+          _userScriptCache = await rootBundle.loadString(path);
+        } catch (e) {
+          debugPrint('Gagal membaca $path: $e');
+          return;
+        }
+      }
+      final wrapped = '''
+(function(){
+  if (window.__mobileSiteInjected) return;
+  window.__mobileSiteInjected = true;
+  try {
+    ${_userScriptCache!}
+  } catch (e) {
+    console.error('UserScript error', e);
+  }
+})();
+''';
+      try {
+        await _controller.runJavaScript(wrapped);
+      } catch (e) {
+        debugPrint('Gagal menyuntikkan userscript mobile: $e');
+      }
+      return;
+    }
+
     const polyfills = r'''
 (function(){
   if (!window.NetworkBridge) {
@@ -536,7 +613,11 @@ class _WebViewScreenState extends State<WebViewScreen> {
   }
 
   Future<void> _injectAll(String url) async {
-    if (_isYouTubeUrl(url)) {
+    if (_isTvMode) {
+      if (_isYouTubeUrl(url)) {
+        await _injectPolyfillsAndUserScript();
+      }
+    } else {
       await _injectPolyfillsAndUserScript();
     }
   }
@@ -618,6 +699,30 @@ class _WebViewScreenState extends State<WebViewScreen> {
     await _showExitDialogSafe();
   }
 
+  Future<void> _goBackToHome() async {
+    if (!mounted) return;
+    setState(() => _allowPop = true);
+    await Future.delayed(Duration.zero);
+    if (mounted) {
+      Navigator.of(context).pop();
+    }
+  }
+
+  Future<void> _handleMobileBack() async {
+    if (_backExecuting) return;
+    _backExecuting = true;
+    try {
+      if (await _controller.canGoBack()) {
+        await _controller.goBack();
+        _updateCanGoBack();
+        return;
+      }
+      await _goBackToHome();
+    } finally {
+      _backExecuting = false;
+    }
+  }
+
   void _onSystemBack() {
     final now = DateTime.now();
     final gap = now.difference(_lastBackAt).inMilliseconds;
@@ -631,6 +736,11 @@ class _WebViewScreenState extends State<WebViewScreen> {
           Navigator.of(context).pop(false);
         } catch (_) {}
       }
+      return;
+    }
+
+    if (!_isTvMode) {
+      _handleMobileBack();
       return;
     }
 
@@ -869,11 +979,11 @@ class _WebViewScreenState extends State<WebViewScreen> {
       );
     }
 
-    if (widget.config.webview.clearCookiesOnStart) {
+    if (widget.config.webview.clearCookiesOnStart && _isTvMode) {
       await WebViewCookieManager().clearCookies();
     }
 
-    final baseUri = Uri.tryParse(widget.config.app.websiteUrl);
+    final baseUri = Uri.tryParse(widget.site.url);
 
     controller
       ..setJavaScriptMode(widget.config.webview.enableJavascript
@@ -913,7 +1023,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
           if (url != null) {
             _currentUrl = url;
             _rootBackCount = 0;
-            if (_isYouTubeUrl(url)) {
+            if (_isTvMode && _isYouTubeUrl(url)) {
               _controller.runJavaScript(
                   "window.dispatchEvent(new HashChangeEvent('hashchange'));");
             }
@@ -923,7 +1033,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
           _currentUrl = url;
           _loadTimer?.cancel();
           _autoRetryTimer?.cancel();
-          _retryCount = 0;
+          if (_isTvMode) _retryCount = 0;
           if (mounted) {
             setState(() {
               _loading = false;
@@ -931,7 +1041,9 @@ class _WebViewScreenState extends State<WebViewScreen> {
             });
           }
           _updateCanGoBack();
-          await _injectEarlyPatch();
+          if (_isTvMode) {
+            await _injectEarlyPatch();
+          }
           await _injectAll(url);
           try {
             _cache.cachePage(url, await _controller.getTitle() ?? 'TV');
@@ -959,7 +1071,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
           if (native == NavigationDecision.prevent) {
             return NavigationDecision.prevent;
           }
-          if (request.isMainFrame) {
+          if (_isTvMode && request.isMainFrame) {
             final uri = Uri.tryParse(request.url);
             if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
               final target =
@@ -977,9 +1089,9 @@ class _WebViewScreenState extends State<WebViewScreen> {
       ));
 
     await controller.setUserAgent(_activeUA);
-    await controller.loadRequest(Uri.parse('https://www.youtube.com/tv'));
+    await controller.loadRequest(Uri.parse(widget.site.url));
 
-    if (widget.config.webview.clearCacheOnStart) {
+    if (widget.config.webview.clearCacheOnStart && _isTvMode) {
       _cache.clearCache(controller);
     } else {
       _cache.enableWebViewCache(controller);
@@ -1011,7 +1123,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
   @override
   Widget build(BuildContext context) {
     return PopScope(
-      canPop: false,
+      canPop: _allowPop,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
         _onSystemBack();
@@ -1041,13 +1153,14 @@ class _WebViewScreenState extends State<WebViewScreen> {
                   child: Center(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
-                      children: const [
+                      children: [
                         Text(
-                          'Gagal memuat YouTube TV',
-                          style: TextStyle(color: Colors.white, fontSize: 18),
+                          'Gagal memuat ${widget.site.name}',
+                          style: const TextStyle(
+                              color: Colors.white, fontSize: 18),
                         ),
-                        SizedBox(height: 12),
-                        Text(
+                        const SizedBox(height: 12),
+                        const Text(
                           'Tekan OK pada remote atau tunggu beberapa saat untuk mencoba lagi',
                           textAlign: TextAlign.center,
                           style: TextStyle(color: Colors.white70, fontSize: 14),
