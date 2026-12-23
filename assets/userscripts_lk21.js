@@ -1,17 +1,16 @@
-/* Start lk21AdBlockV5.js */
+/* Start lk21AdBlockV6.js */
 (function () {
-  if (window.__lk21AdBlockV5) return;
-  window.__lk21AdBlockV5 = true;
+  if (window.__lk21AdBlockV6) return;
+  window.__lk21AdBlockV6 = true;
 
-  // ===== 1. Popup / dialog handling =====
+  // Izinkan window.open http/https (buka di tab sama) agar player bisa terbuka
   try {
     window.open = function (url) {
       try {
         if (!url) return null;
-        var host = new URL(url, location.href).hostname.toLowerCase();
-        var base = location.hostname.toLowerCase();
-        if (host === base || host.endsWith('.' + base)) {
-          location.href = url;
+        var u = new URL(url, location.href);
+        if (u.protocol === 'http:' || u.protocol === 'https:') {
+          location.href = u.href;
         }
       } catch (e) {}
       return null;
@@ -21,7 +20,6 @@
   try { window.confirm = function () { return false; }; } catch (e) {}
   try { window.prompt = function () { return null; }; } catch (e) {}
 
-  // ===== 2. Adblock =====
   var bad = /slot|gacor|maxwin|deposit|depo|togel|judi|casino|maduto|ratu89|sinar123|pentaslot|kaiko|rusia777|rusia|lkkk212|sbobet|promo|new member|bonus|scatter|mahjong|cuan|rtp|zeus|olympus|pragmatic|pgsoft|joker|toto/i;
   var playerSrc = /embed|player|stream|vidbolt|vidsrc|m3u8|mp4|watch|iframe/i;
 
@@ -74,6 +72,9 @@
       try { host = new URL(src, location.href).hostname.toLowerCase(); } catch (e) {}
       var base = location.hostname.toLowerCase();
       if (host === base || host.endsWith('.' + base)) return true;
+      // iframe yang besar dan bukan iklan judi dianggap player
+      var r = el.getBoundingClientRect();
+      if (r.width > 300 && r.height > 150) return true;
     } catch (e) {}
     return false;
   }
@@ -182,7 +183,6 @@
     } catch (e) {}
   }
 
-  // ===== 3. Remote / D-pad support =====
   function installFocusStyles() {
     try {
       if (document.getElementById('__remote_focus_css')) return;
@@ -239,12 +239,11 @@
 
         var el = document.activeElement;
         if (!el || el === document.body || el === document.documentElement) return;
-        if (isEditable(el)) return; // biarkan input teks normal
+        if (isEditable(el)) return;
 
         var tag = (el.tagName || '').toLowerCase();
         if (tag === 'a' || tag === 'button' || tag === 'input' ||
             tag === 'select' || tag === 'textarea') {
-          // native handling sudah cukup
           return;
         }
 
@@ -271,7 +270,6 @@
     } catch (e) {}
   }
 
-  // ===== 4. Loop =====
   function runAll() {
     cleanAds();
     markFocusable();
@@ -301,4 +299,4 @@
   }
   start();
 })();
-/* End lk21AdBlockV5.js */
+/* End lk21AdBlockV6.js */
