@@ -1,93 +1,34 @@
-/* Start lk21AdBlockV2.js */
+/* Start lk21AdBlockV3.js */
 (function () {
-  if (window.__lk21AdBlockV2) return;
-  window.__lk21AdBlockV2 = true;
+  if (window.__lk21AdBlockV3) return;
+  window.__lk21AdBlockV3 = true;
 
   try { window.open = function () { return null; }; } catch (e) {}
   try { window.alert = function () {}; } catch (e) {}
+  try { window.confirm = function () { return false; }; } catch (e) {}
 
-  var badWords = [
-    'slot','gacor','maxwin','deposit','depo','togel','judi','casino',
-    'maduto','ratu89','sinar123','pentaslot','kaiko','rusia777','rusia',
-    'lkkk212','sbobet','promo','new member','bonus','scatter','mahjong',
-    'cuan','rtp','zeus','olympus','pragmatic','pgsoft','joker'
-  ];
+  var bad = /slot|gacor|maxwin|deposit|depo|togel|judi|casino|maduto|ratu89|sinar123|pentaslot|kaiko|rusia777|rusia|lkkk212|sbobet|promo|new member|bonus|scatter|mahjong|cuan|rtp|zeus|olympus|pragmatic|pgsoft|joker|toto/i;
 
   function hasBad(s) {
-    s = (s || '').toLowerCase();
-    for (var i = 0; i < badWords.length; i++) {
-      if (s.indexOf(badWords[i]) !== -1) return true;
-    }
-    return false;
+    return bad.test((s || '').toLowerCase());
   }
 
-  function isVisible(el) {
+  function visible(el) {
     try {
       var r = el.getBoundingClientRect();
       if (r.width < 20 || r.height < 20) return false;
       var st = window.getComputedStyle(el);
-      return st.display !== 'none' && st.visibility !== 'hidden' &&
+      return st.display !== 'none' &&
+             st.visibility !== 'hidden' &&
              parseFloat(st.opacity || '1') > 0.05;
     } catch (e) { return false; }
   }
 
-  function containsVideo(el) {
-    try {
-      return !!el.querySelector('video');
-    } catch (e) { return false; }
+  function hasVideo(el) {
+    try { return !!(el.querySelector && el.querySelector('video')); } catch (e) { return false; }
   }
 
-  function attrText(el) {
-    try {
-      return (
-        (el.getAttribute && (
-          (el.getAttribute('alt') || '') + ' ' +
-          (el.getAttribute('title') || '') + ' ' +
-          (el.getAttribute('aria-label') || '') + ' ' +
-          (el.getAttribute('src') || '') + ' ' +
-          (el.getAttribute('href') || '')
-        )) || ''
-      );
-    } catch (e) { return ''; }
-  }
-
-  function looksLikeCloseBtn(el) {
-    try {
-      var t = (el.innerText || el.textContent || '').trim().toLowerCase();
-      if (t === 'x' || t === '×' || t === 'close' || t === 'tutup') return true;
-      var c = ((typeof el.className === 'string' ? el.className : '') + ' ' + (el.id || '')).toLowerCase();
-      if (c.indexOf('close') !== -1 || c.indexOf('tutup') !== -1) return true;
-    } catch (e) {}
-    return false;
-  }
-
-  function findModalRoot(el, W, H) {
-    var p = el;
-    var depth = 0;
-    while (p && p.nodeType === 1 && depth++ < 10) {
-      var tag = (p.tagName || '').toLowerCase();
-      if (tag === 'body' || tag === 'html') break;
-      if (containsVideo(p)) break;
-
-      var r, st;
-      try {
-        r = p.getBoundingClientRect();
-        st = window.getComputedStyle(p);
-      } catch (e) { break; }
-
-      var areaRatio = (r.width * r.height) / Math.max(1, W * H);
-      var fixed = (st.position === 'fixed' || st.position === 'absolute');
-      var z = parseInt(st.zIndex || '0', 10);
-
-      if (fixed && (areaRatio > 0.18 || z >= 500)) {
-        return p;
-      }
-      p = p.parentElement;
-    }
-    return el;
-  }
-
-  function hideEl(el) {
+  function hide(el) {
     try {
       el.style.setProperty('display', 'none', 'important');
       el.style.setProperty('visibility', 'hidden', 'important');
@@ -96,81 +37,129 @@
     } catch (e) {}
   }
 
-  function clean(root) {
+  function inPlayer(el) {
+    try {
+      var p = el;
+      for (var i = 0; i < 8 && p; i++) {
+        var c = ((typeof p.className === 'string' ? p.className : '') + ' ' + (p.id || '')).toLowerCase();
+        if (/player|video|embed|stream|watch|movie|film/.test(c)) return true;
+        p = p.parentElement;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function hasBigImageOrFrame(el) {
+    try {
+      var img = el.querySelector('img');
+      if (img) {
+        var ir = img.getBoundingClientRect();
+        if (ir.width > 150 && ir.height > 150) return true;
+      }
+      var fr = el.querySelector('iframe');
+      if (fr) {
+        var frr = fr.getBoundingClientRect();
+        if (frr.width > 200 && frr.height > 150) return true;
+      }
+      var cv = el.querySelector('canvas,svg');
+      if (cv) {
+        var cr = cv.getBoundingClientRect();
+        if (cr.width > 150 && cr.height > 150) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function hasCloseBtn(el) {
+    try {
+      var all = el.querySelectorAll('button,a,span,div');
+      for (var i = 0; i < Math.min(all.length, 40); i++) {
+        var t = (all[i].innerText || all[i].textContent || '').trim().toLowerCase();
+        var c = ((typeof all[i].className === 'string' ? all[i].className : '') + ' ' + (all[i].id || '')).toLowerCase();
+        if (t === 'x' || t === '×' || t === 'close' || t === 'tutup' ||
+            c.indexOf('close') !== -1 || c.indexOf('tutup') !== -1) {
+          return true;
+        }
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function clean() {
     try {
       var W = window.innerWidth || 1280;
       var H = window.innerHeight || 720;
-      var els = root.querySelectorAll ? root.querySelectorAll('*') : [];
+      var els = document.querySelectorAll('*');
       for (var i = 0; i < els.length; i++) {
         var e = els[i];
         var tag = (e.tagName || '').toLowerCase();
         if (tag === 'html' || tag === 'body' || tag === 'video' || tag === 'source') continue;
-        if (!isVisible(e)) continue;
-        if (containsVideo(e)) continue;
-
-        var txt = (e.innerText || '').slice(0, 300);
-        var html = (e.innerHTML || '').slice(0, 600).toLowerCase();
-        var attrs = attrText(e);
-        var combined = (txt + ' ' + attrs + ' ' + html).toLowerCase();
+        if (!visible(e) || hasVideo(e)) continue;
 
         var r = e.getBoundingClientRect();
         var st = window.getComputedStyle(e);
         var fixed = (st.position === 'fixed' || st.position === 'absolute');
         var z = parseInt(st.zIndex || '0', 10);
-        var areaRatio = (r.width * r.height) / Math.max(1, W * H);
+        var area = (r.width * r.height) / Math.max(1, W * H);
 
-        // 1) Teks/atribut mengandung kata iklan judi
-        if (hasBad(combined)) {
-          var rootEl = findModalRoot(e, W, H);
-          hideEl(rootEl);
+        var txt = (e.innerText || '').slice(0, 300);
+        var attrs = '';
+        try {
+          attrs = (e.getAttribute('alt') || '') + ' ' +
+                  (e.getAttribute('title') || '') + ' ' +
+                  (e.getAttribute('aria-label') || '') + ' ' +
+                  (e.getAttribute('src') || '') + ' ' +
+                  (e.getAttribute('href') || '');
+        } catch (e2) {}
+        var html = '';
+        try { html = (e.innerHTML || '').slice(0, 500); } catch (e2) {}
+
+        if (hasBad(txt + ' ' + attrs + ' ' + html)) {
+          hide(e);
           continue;
         }
 
-        // 2) Overlay modal penuh / setengah layar + ada gambar besar atau tombol close
-        if (fixed && (areaRatio > 0.2 || z >= 500)) {
-          var bigImg = e.querySelector && e.querySelector('img');
-          var imgOk = false;
-          if (bigImg) {
-            var ir = bigImg.getBoundingClientRect();
-            if (ir.width > 150 && ir.height > 150) imgOk = true;
+        // iframe overlay iklan (cross-origin)
+        if (tag === 'iframe') {
+          var ratio = r.width / Math.max(1, r.height);
+          var playerish = inPlayer(e) && ratio > 1.2 && ratio < 2.2 && z < 500;
+          if (!playerish && ((fixed && (area > 0.2 || z >= 100)) || area > 0.35)) {
+            hide(e);
+            continue;
           }
-          var closeBtn = false;
-          if (e.querySelectorAll) {
-            var btns = e.querySelectorAll('button, a, span, div');
-            for (var b = 0; b < Math.min(btns.length, 30); b++) {
-              if (looksLikeCloseBtn(btns[b])) { closeBtn = true; break; }
-            }
-          }
-          var darkBg = (st.backgroundColor || '').indexOf('rgba(0, 0, 0') !== -1 ||
-                       (st.backgroundColor || '').indexOf('rgb(0, 0, 0') !== -1;
-          if ((imgOk && (closeBtn || darkBg || z >= 500)) ||
-              (closeBtn && areaRatio > 0.15) ||
-              (darkBg && areaRatio > 0.5)) {
-            hideEl(e);
+        }
+
+        // Overlay modal besar (gambar/iframe/close button)
+        if (fixed && (area > 0.2 || z >= 500)) {
+          var dark = (st.backgroundColor || '').indexOf('rgba(0, 0, 0') !== -1 ||
+                     (st.backgroundColor || '').indexOf('rgb(0, 0, 0') !== -1;
+          var bgImg = (st.backgroundImage || '').indexOf('url(') !== -1;
+          var big = hasBigImageOrFrame(e) || bgImg;
+          var close = hasCloseBtn(e);
+
+          if ((big && (close || dark || z >= 500)) ||
+              (close && area > 0.15) ||
+              (dark && area > 0.5)) {
+            hide(e);
             continue;
           }
         }
       }
 
-      // Pulihkan scroll kalau modal mengunci body
       try {
-        if (document.body && document.body.style.overflow === 'hidden') {
-          document.body.style.overflow = '';
-        }
-        if (document.documentElement && document.documentElement.style.overflow === 'hidden') {
-          document.documentElement.style.overflow = '';
-        }
+        if (document.body && document.body.style.overflow === 'hidden') document.body.style.overflow = '';
+        if (document.documentElement && document.documentElement.style.overflow === 'hidden') document.documentElement.style.overflow = '';
       } catch (e2) {}
     } catch (e) {}
   }
 
   function start() {
-    clean(document);
-    var obs = new MutationObserver(function () { clean(document); });
+    clean();
     try {
-      obs.observe(document.documentElement, { childList: true, subtree: true });
+      new MutationObserver(function () { clean(); })
+        .observe(document.documentElement, { childList: true, subtree: true });
     } catch (e) {}
-    setInterval(function () { clean(document); }, 200);
+    setInterval(clean, 150);
   }
 
   if (document.readyState === 'loading') {
@@ -180,4 +169,4 @@
   }
   start();
 })();
-/* End lk21AdBlockV2.js */
+/* End lk21AdBlockV3.js */
