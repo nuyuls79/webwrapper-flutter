@@ -1,3 +1,4 @@
+if (!/(^|\.)youtube\.com$/i.test(location.hostname)) return;
 /* Start spoofViewport.js */
 // Enables 4K resolution tricking youtube into thinking that we are on a 4K TV
 (function () {
@@ -993,111 +994,35 @@
 
 /* Start premiumLabel.js */
 (function () {
-  if (window.__premiumOverlayV2) return;
-  window.__premiumOverlayV2 = true;
+  if (window.__premiumFixV4) return;
+  window.__premiumFixV4 = true;
 
-  var overlay = null;
-  var hiddenEls = [];
+  var box = document.createElement("div");
+  box.id = "__yt_premium_v4";
+  box.style.cssText =
+    "position:fixed;top:0;right:0;height:11vh;width:22vw;" +
+    "background:#000;z-index:2147483647;display:none;" +
+    "align-items:center;justify-content:flex-end;padding-right:3vw;" +
+    "box-sizing:border-box;pointer-events:none;" +
+    "font-family:Roboto,Arial,sans-serif;font-weight:700;color:#fff;";
+  box.innerHTML =
+    '<svg viewBox="0 0 28 20" style="height:4.2vh;width:auto;margin-right:0.8vw;">' +
+      '<rect width="28" height="20" rx="5" fill="#FF0000"/>' +
+      '<path d="M11 5.2v9.6l8.6-4.8z" fill="#fff"/>' +
+    '</svg>' +
+    '<span style="font-size:4.2vh;line-height:1;">Premium</span>';
+  document.documentElement.appendChild(box);
 
-  function ensureOverlay() {
-    if (overlay && document.documentElement.contains(overlay)) return overlay;
-    overlay = document.createElement("div");
-    overlay.id = "__yt_premium_overlay_v2";
-    overlay.style.cssText =
-      "position:fixed;z-index:2147483647;display:none;align-items:center;" +
-      "pointer-events:none;font-family:Roboto,Arial,sans-serif;font-weight:700;" +
-      "color:#fff;white-space:nowrap;line-height:1;";
-    overlay.innerHTML =
-      '<svg viewBox="0 0 28 20" style="display:block;height:100%;width:auto;flex:none;">' +
-        '<rect width="28" height="20" rx="5" fill="#FF0000"/>' +
-        '<path d="M11 5.2v9.6l8.6-4.8z" fill="#fff"/>' +
-      '</svg>' +
-      '<span style="color:#fff;font-weight:700;">Premium</span>';
-    document.documentElement.appendChild(overlay);
-    return overlay;
-  }
-
-  function isVisible(el) {
+  function tick() {
     try {
-      var r = el.getBoundingClientRect();
-      if (r.width < 40 || r.height < 14) return false;
-      var st = window.getComputedStyle(el);
-      if (st.display === "none" || st.visibility === "hidden") return false;
-      if (parseFloat(st.opacity || "1") < 0.1) return false;
-      return true;
-    } catch (e) { return false; }
-  }
-
-  function findLogo() {
-    var best = null, bestScore = 0;
-    var W = window.innerWidth || 1280;
-    var H = window.innerHeight || 720;
-
-    function check(el) {
-      if (!el || el.nodeType !== 1) return;
-      if (el.id === "__yt_premium_overlay_v2") return;
-      var r;
-      try { r = el.getBoundingClientRect(); } catch (e) { return; }
-      if (r.width < 45 || r.width > 900 || r.height < 15 || r.height > 160) return;
-      if (r.top < 0 || r.top > H * 0.35) return;
-      if (r.right < W * 0.65) return;
-
-      var tag = (el.tagName || "").toLowerCase();
-      var cls = (typeof el.className === "string" ? el.className : "").toLowerCase();
-      var id = (el.id || "").toLowerCase();
-      var aria = ((el.getAttribute && (el.getAttribute("aria-label") || el.getAttribute("title"))) || "").toLowerCase();
-
-      var s = 0;
-      if (tag.indexOf("logo") !== -1) s += 30;
-      if (cls.indexOf("logo") !== -1 || id.indexOf("logo") !== -1) s += 25;
-      if (aria.indexOf("youtube") !== -1) s += 20;
-      if (tag === "svg" || tag === "img") s += 8;
-      if (s > bestScore) {
-        bestScore = s;
-        best = el;
-      }
-    }
-
-    function walk(root) {
-      if (!root) return;
-      if (root.nodeType === 1) check(root);
-      var kids = root.children;
-      if (kids) {
-        for (var i = 0; i < kids.length; i++) walk(kids[i]);
-      }
-      if (root.shadowRoot) walk(root.shadowRoot);
-    }
-
-    walk(document.documentElement);
-    return best;
-  }
-
-  function update() {
-    try {
-      var ov = ensureOverlay();
-      var el = findLogo();
-      if (!el || !isVisible(el)) {
-        ov.style.display = "none";
-        return;
-      }
-
-      var r = el.getBoundingClientRect();
-      if (!el.__hiddenByPremium) {
-        el.__hiddenByPremium = true;
-        el.style.setProperty("visibility", "hidden", "important");
-        hiddenEls.push(el);
-      }
-
-      ov.style.display = "inline-flex";
-      ov.style.top = Math.round(r.top) + "px";
-      ov.style.right = Math.round((window.innerWidth || 1280) - r.right) + "px";
-      ov.style.height = Math.round(r.height) + "px";
-      ov.style.fontSize = Math.round(r.height * 0.82) + "px";
-      ov.style.gap = Math.round(r.height * 0.22) + "px";
+      var watching = location.pathname.indexOf("/watch") !== -1 ||
+                     location.hash.indexOf("v=") !== -1 ||
+                     !!document.querySelector("video");
+      box.style.display = watching ? "none" : "flex";
     } catch (e) {}
   }
 
-  setInterval(update, 350);
-  window.addEventListener("resize", update);
+  setInterval(tick, 400);
+  tick();
 })();
 /* End premiumLabel.js */
