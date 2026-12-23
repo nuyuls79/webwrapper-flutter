@@ -190,7 +190,19 @@ class _WebViewScreenState extends State<WebViewScreen> {
 (function(){
   if (window.__earlyPatchMobile) return;
   window.__earlyPatchMobile = true;
-  try { window.open = function(){ return null; }; } catch(e){}
+  try {
+    window.open = function(url) {
+      try {
+        if (!url) return null;
+        var host = new URL(url, location.href).hostname.toLowerCase();
+        var base = location.hostname.toLowerCase();
+        if (host === base || host.endsWith('.' + base)) {
+          location.href = url;
+        }
+      } catch(e) {}
+      return null;
+    };
+  } catch(e){}
   try { window.alert = function(){}; } catch(e){}
   try { window.confirm = function(){ return false; }; } catch(e){}
   try { window.prompt = function(){ return null; }; } catch(e){}
